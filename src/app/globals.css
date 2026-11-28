@@ -1,0 +1,197 @@
+@import "tailwindcss";
+
+/* ── Theme Variables ──────────────────────────────────── */
+:root {
+  --bg-primary: #030712;
+  --bg-secondary: #111827;
+  --bg-tertiary: #1f2937;
+  --bg-hover: #374151;
+  --text-primary: #f9fafb;
+  --text-secondary: #9ca3af;
+  --text-muted: #6b7280;
+  --text-dim: #4b5563;
+  --border-primary: #1f2937;
+  --border-secondary: #374151;
+}
+
+[data-theme="light"] {
+  --bg-primary: #f8fafc;
+  --bg-secondary: #ffffff;
+  --bg-tertiary: #f1f5f9;
+  --bg-hover: #e2e8f0;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #94a3b8;
+  --text-dim: #cbd5e1;
+  --border-primary: #e2e8f0;
+  --border-secondary: #cbd5e1;
+}
+
+@theme inline {
+  --color-surface: var(--bg-primary);
+  --color-surface-card: var(--bg-secondary);
+  --color-surface-raised: var(--bg-tertiary);
+  --color-surface-hover: var(--bg-hover);
+  --color-content: var(--text-primary);
+  --color-content-secondary: var(--text-secondary);
+  --color-content-muted: var(--text-muted);
+  --color-content-dim: var(--text-dim);
+  --color-edge: var(--border-primary);
+  --color-edge-secondary: var(--border-secondary);
+}
+
+body {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+/* ── Theme Transition ─────────────────────────────────── */
+body,
+header,
+main,
+div,
+form,
+input,
+button,
+table,
+td,
+th {
+  transition: background-color 0.3s ease, border-color 0.3s ease,
+    box-shadow 0.3s ease;
+}
+
+p,
+span,
+h1,
+h2,
+h3 {
+  transition: color 0.2s ease;
+}
+
+/* Don't transition animated elements */
+canvas,
+.recharts-wrapper *,
+.animate-spin,
+[class*="animate-"] {
+  transition: none !important;
+}
+
+/* ── Date Input Styling ───────────────────────────────── */
+input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.7);
+}
+[data-theme="light"] input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: none;
+}
+
+/* ── Login Animations ─────────────────────────────────── */
+@keyframes float-up {
+  from {
+    transform: translateY(30px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes glow-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 30px rgba(99, 102, 241, 0.12),
+      0 0 60px rgba(139, 92, 246, 0.06);
+  }
+  50% {
+    box-shadow: 0 0 40px rgba(99, 102, 241, 0.2),
+      0 0 80px rgba(139, 92, 246, 0.1);
+  }
+}
+
+@keyframes icon-glow {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 6px rgba(99, 102, 241, 0.4));
+    transform: scale(1);
+  }
+  50% {
+    filter: drop-shadow(0 0 14px rgba(99, 102, 241, 0.7));
+    transform: scale(1.08);
+  }
+}
+
+@keyframes gradient-shift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.login-card {
+  opacity: 0;
+  animation: float-up 0.6s ease-out forwards,
+    glow-pulse 4s ease-in-out 0.6s infinite;
+}
+
+.login-icon {
+  animation: icon-glow 3s ease-in-out infinite;
+}
+
+.login-gradient-bg {
+  background: linear-gradient(-45deg, #0a0a1a, #0d1117, #0a1628, #0d0d1a);
+  background-size: 400% 400%;
+  animation: gradient-shift 15s ease infinite;
+}
+
+[data-theme="light"] .login-gradient-bg {
+  background: linear-gradient(-45deg, #eef2ff, #e0e7ff, #ede9fe, #eef2ff);
+  background-size: 400% 400%;
+}
+
+.login-btn {
+  background: linear-gradient(135deg, #6366f1, #8b5cf6, #6366f1);
+  background-size: 200% auto;
+}
+
+.login-btn:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.01);
+  box-shadow: 0 0 25px rgba(99, 102, 241, 0.4),
+    0 4px 15px rgba(0, 0, 0, 0.2);
+  background-position: right center;
+}
+
+.login-btn:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.login-input:focus {
+  border-color: rgba(99, 102, 241, 0.5) !important;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1),
+    0 0 15px rgba(99, 102, 241, 0.15);
+}
+
+/* ── Scrollbar Styling ────────────────────────────────── */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--text-dim);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}

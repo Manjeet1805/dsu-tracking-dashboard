@@ -1,0 +1,967 @@
+"use client";
+
+import { useState, useEffect, useCallback, useRef } from "react";
+import {
+  BarChart3,
+  Users,
+  CheckCircle2,
+  Phone,
+  Euro,
+  TrendingUp,
+  Calendar,
+  AlertCircle,
+  Lock,
+  Loader2,
+  RefreshCw,
+  Sun,
+  Moon,
+  Eye,
+  EyeOff,
+} from "lucide-react";
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  Cell,
+} from "recharts";
+
+/* ── Types ──────────────────────────────────────────── */
+interface KPI {
+  totalResponses: number;
+  qualifiedCount: number;
+  totalCalls: number;
+  totalSpend: number;
+  spendIsEstimated: boolean;
+  costPerResponse: number;
+  costPerQualified: number;
+  costPerCall: number;
+  qualRate: number;
+  callRate: number;
+}
+
+interface DailyRow {
+  date: string;
+  responses: number;
+  qualified: number;
+  calls: number;
+  spend: number;
+}
+
+interface FunnelStep {
+  label: string;
+  value: number;
+}
+
+interface UpcomingEvent {
+  time: string;
+  name: string;
+  email: string;
+}
+
+interface UpcomingGroup {
+  date: string;
+  label: string;
+  events: UpcomingEvent[];
+}
+
+interface MetaAdRow {
+  ad_id: string;
+  ad_name: string;
+  campaign_name: string;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  ctr: number;
+  conversions: number;
+  cost_per_conversion: number | null;
+}
+
+interface DashboardData {
+  range: { since: string; until: string };
+  rangeDays: number;
+  metaConnected: boolean;
+  kpi: KPI;
+  daily: DailyRow[];
+  funnel: FunnelStep[];
+  upcoming: { groups: UpcomingGroup[]; total: number; error: string | null };
+  metaAds: { rows: MetaAdRow[]; error: string | null };
+  errors: Record<string, string | null>;
+}
+
+/* ── Helpers ────────────────────────────────────────── */
+const fmt = (n: number) =>
+  n.toLocaleString("de-DE", { maximumFractionDigits: 0 });
+const fmtEur = (n: number) =>
+  n.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
+const fmtPct = (n: number) => `${n.toFixed(1)} %`;
+
+const RANGE_OPTIONS = [
+  { days: "1", label: "Heute" },
+  { days: "-1", label: "Gestern" },
+  { days: "3", label: "3 Tage" },
+  { days: "7", label: "7 Tage" },
+  { days: "30", label: "30 Tage" },
+  { days: "90", label: "90 Tage" },
+];
+
+/* ── Particle Background ────────────────────────────── */
+function ParticleBackground({ theme }: { theme: "dark" | "light" }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let animId: number;
+    const particles: {
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      size: number;
+      opacity: number;
+    }[] = [];
+
+    const resize = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    };
+    resize();
+    window.addEventListener("resize", resize);
+
+    for (let i = 0; i < 70; i++) {
+      particles.push({
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        vx: (Math.random() - 0.5) * 0.4,
+        vy: (Math.random() - 0.5) * 0.4,
+        size: Math.random() * 2 + 0.5,
+        opacity: Math.random() * 0.5 + 0.1,
+      });
+    }
+
+    const animate = () => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const isLight = theme === "light";
+      const rgb = isLight ? "79, 70, 229" : "129, 140, 248";
+
+      particles.forEach((p) => {
+        p.x += p.vx;
+        p.y += p.vy;
+        if (p.x < 0 || p.x > canvas.width) p.vx *= -1;
+        if (p.y < 0 || p.y > canvas.height) p.vy *= -1;
+
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${rgb}, ${p.opacity * (isLight ? 0.7 : 1)})`;
+        ctx.fill();
+      });
+
+      for (let i = 0; i < particles.length; i++) {
+        for (let j = i + 1; j < particles.length; j++) {
+          const dx = particles[i].x - particles[j].x;
+          const dy = particles[i].y - particles[j].y;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          if (dist < 140) {
+            ctx.beginPath();
+            ctx.moveTo(particles[i].x, particles[i].y);
+            ctx.lineTo(particles[j].x, particles[j].y);
+            ctx.strokeStyle = `rgba(${rgb}, ${(isLight ? 0.1 : 0.12) * (1 - dist / 140)})`;
+            ctx.lineWidth = 0.5;
+            ctx.stroke();
+          }
+        }
+      }
+
+      animId = requestAnimationFrame(animate);
+    };
+    animate();
+
+    return () => {
+      cancelAnimationFrame(animId);
+      window.removeEventListener("resize", resize);
+    };
+  }, [theme]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className="fixed inset-0 pointer-events-none"
+      style={{ zIndex: 0 }}
+    />
+  );
+}
+
+/* ── Theme Toggle Button ────────────────────────────── */
+function ThemeToggle({
+  theme,
+  onToggle,
+  className = "",
+}: {
+  theme: "dark" | "light";
+  onToggle: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      onClick={onToggle}
+      className={`p-2 rounded-xl border border-edge hover:bg-surface-raised transition-all ${className}`}
+      title={theme === "dark" ? "Light Mode" : "Dark Mode"}
+    >
+      {theme === "dark" ? (
+        <Sun className="w-[18px] h-[18px] text-amber-400" />
+      ) : (
+        <Moon className="w-[18px] h-[18px] text-indigo-500" />
+      )}
+    </button>
+  );
+}
+
+/* ── Main Component ─────────────────────────────────── */
+export default function Dashboard() {
+  const [password, setPassword] = useState("");
+  const [authed, setAuthed] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [selectedDays, setSelectedDays] = useState("30");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
+  const [showCustom, setShowCustom] = useState(false);
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [showPw, setShowPw] = useState(false);
+
+  /* ── Theme ───────────────────────────────────────── */
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("dsu-theme");
+      if (saved === "light" || saved === "dark") setTheme(saved);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      localStorage.setItem("dsu-theme", theme);
+    } catch {}
+  }, [theme]);
+
+  const toggleTheme = () =>
+    setTheme((t) => (t === "dark" ? "light" : "dark"));
+
+  /* ── Data Fetching ───────────────────────────────── */
+  const fetchData = useCallback(
+    async (days: string, from?: string, to?: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams({ pw: password });
+        if (from && to) {
+          params.set("from", from);
+          params.set("to", to);
+        } else {
+          params.set("days", days);
+        }
+        const res = await fetch(`/api/dashboard?${params}`);
+        if (res.status === 401) {
+          setAuthed(false);
+          setError("Falsches Passwort");
+          return;
+        }
+        if (!res.ok) throw new Error(`API Fehler ${res.status}`);
+        const json = await res.json();
+        setData(json);
+        setAuthed(true);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Fehler beim Laden");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [password]
+  );
+
+  const handleLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    fetchData(selectedDays);
+  };
+
+  const handleRangeChange = (days: string) => {
+    setSelectedDays(days);
+    setShowCustom(false);
+    fetchData(days);
+  };
+
+  const handleCustomRange = () => {
+    if (customFrom && customTo) {
+      setShowCustom(true);
+      setSelectedDays("");
+      fetchData("", customFrom, customTo);
+    }
+  };
+
+  /* ── Auto-Refresh alle 5 Minuten ──────────────────── */
+  useEffect(() => {
+    if (!authed) return;
+    const id = setInterval(
+      () => {
+        if (showCustom) fetchData("", customFrom, customTo);
+        else fetchData(selectedDays);
+      },
+      5 * 60 * 1000
+    );
+    return () => clearInterval(id);
+  }, [authed, selectedDays, showCustom, customFrom, customTo, fetchData]);
+
+  /* ── Chart Colors (theme-aware) ──────────────────── */
+  const chart = {
+    grid: theme === "dark" ? "#1f2937" : "#e2e8f0",
+    axis: theme === "dark" ? "#6b7280" : "#94a3b8",
+    tooltipBg: theme === "dark" ? "#111827" : "#ffffff",
+    tooltipBorder: theme === "dark" ? "#374151" : "#e2e8f0",
+  };
+
+  /* ── Login Screen ────────────────────────────────── */
+  if (!authed) {
+    return (
+      <div className="min-h-screen login-gradient-bg flex items-center justify-center p-4 relative overflow-hidden">
+        <ParticleBackground theme={theme} />
+
+        {/* Theme Toggle */}
+        <ThemeToggle
+          theme={theme}
+          onToggle={toggleTheme}
+          className="fixed top-5 right-5 z-20 bg-surface-card/50 backdrop-blur-sm"
+        />
+
+        <form
+          onSubmit={handleLogin}
+          className="login-card relative z-10 backdrop-blur-xl bg-surface-card/70 border border-edge rounded-3xl p-10 w-full max-w-sm space-y-7 hover:border-indigo-500/30 transition-colors"
+        >
+          <div className="text-center">
+            <div className="login-icon inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-indigo-500/20 mb-5">
+              <Lock className="w-8 h-8 text-indigo-400" />
+            </div>
+            <h1 className="text-2xl font-bold text-content">DSU Dashboard</h1>
+            <p className="text-sm text-content-muted mt-2">
+              Passwort eingeben um fortzufahren
+            </p>
+          </div>
+
+          <div className="relative">
+            <input
+              type={showPw ? "text" : "password"}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Passwort"
+              className="login-input w-full px-4 py-3.5 pr-12 bg-surface-raised/50 border border-edge-secondary rounded-xl text-content placeholder-content-muted focus:outline-none transition-all"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPw(!showPw)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-content-muted hover:text-content transition-colors"
+            >
+              {showPw ? (
+                <EyeOff className="w-4 h-4" />
+              ) : (
+                <Eye className="w-4 h-4" />
+              )}
+            </button>
+          </div>
+
+          {error && (
+            <p className="text-red-400 text-sm text-center font-medium">
+              {error}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading || !password}
+            className="login-btn w-full py-3.5 text-white font-semibold rounded-xl transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+          >
+            {loading ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : (
+              "Anmelden"
+            )}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  if (!data) return null;
+
+  /* ── Dashboard ────────────────────────────────────── */
+  const { kpi, daily, funnel, upcoming, metaAds, errors } = data;
+  const hasErrors = Object.values(errors).some(Boolean);
+
+  return (
+    <div className="min-h-screen bg-surface text-content">
+      {/* Header */}
+      <header className="border-b border-edge bg-surface-card/60 backdrop-blur-sm sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-blue-600/20 flex items-center justify-center">
+              <BarChart3 className="w-5 h-5 text-blue-500" />
+            </div>
+            <div>
+              <h1 className="text-lg font-semibold">DSU Dashboard</h1>
+              <p className="text-xs text-content-secondary">
+                {data.range.since} — {data.range.until}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <ThemeToggle theme={theme} onToggle={toggleTheme} />
+            <button
+              onClick={() =>
+                showCustom
+                  ? fetchData("", customFrom, customTo)
+                  : fetchData(selectedDays)
+              }
+              disabled={loading}
+              className="p-2 rounded-xl border border-edge hover:bg-surface-raised transition-all text-content-secondary hover:text-content"
+              title="Aktualisieren"
+            >
+              <RefreshCw
+                className={`w-[18px] h-[18px] ${loading ? "animate-spin" : ""}`}
+              />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {/* Zeitfilter */}
+        <div className="flex flex-wrap items-center gap-2">
+          {RANGE_OPTIONS.map((opt) => (
+            <button
+              key={opt.days}
+              onClick={() => handleRangeChange(opt.days)}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+                selectedDays === opt.days && !showCustom
+                  ? "bg-blue-600 text-white"
+                  : "bg-surface-raised text-content-secondary hover:bg-surface-hover"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+          <div className="flex items-center gap-2 ml-auto">
+            <input
+              type="date"
+              value={customFrom}
+              onChange={(e) => setCustomFrom(e.target.value)}
+              className="px-3 py-2 bg-surface-raised border border-edge-secondary rounded-lg text-sm text-content focus:outline-none focus:border-blue-500"
+            />
+            <span className="text-content-muted">—</span>
+            <input
+              type="date"
+              value={customTo}
+              onChange={(e) => setCustomTo(e.target.value)}
+              className="px-3 py-2 bg-surface-raised border border-edge-secondary rounded-lg text-sm text-content focus:outline-none focus:border-blue-500"
+            />
+            <button
+              onClick={handleCustomRange}
+              disabled={!customFrom || !customTo}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+                showCustom
+                  ? "bg-blue-600 text-white"
+                  : "bg-surface-raised text-content-secondary hover:bg-surface-hover disabled:opacity-50"
+              }`}
+            >
+              Zeitraum
+            </button>
+          </div>
+        </div>
+
+        {/* Fehler-Banner */}
+        {hasErrors && (
+          <div
+            className={`rounded-xl p-4 flex items-start gap-3 ${
+              theme === "dark"
+                ? "bg-red-900/20 border border-red-800/50"
+                : "bg-red-50 border border-red-200"
+            }`}
+          >
+            <AlertCircle className="w-5 h-5 text-red-500 mt-0.5 shrink-0" />
+            <div
+              className={`text-sm ${theme === "dark" ? "text-red-300" : "text-red-700"}`}
+            >
+              {Object.entries(errors)
+                .filter(([, v]) => v)
+                .map(([k, v]) => (
+                  <p key={k}>
+                    <span className="font-medium capitalize">{k}:</span> {v}
+                  </p>
+                ))}
+            </div>
+          </div>
+        )}
+
+        {/* KPI Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <KPICard
+            icon={<Users className="w-5 h-5" />}
+            label="Typeform Responses"
+            value={fmt(kpi.totalResponses)}
+            color="blue"
+            theme={theme}
+          />
+          <KPICard
+            icon={<CheckCircle2 className="w-5 h-5" />}
+            label="Qualifiziert"
+            value={fmt(kpi.qualifiedCount)}
+            sub={`${fmtPct(kpi.qualRate)} Rate`}
+            color="green"
+            theme={theme}
+          />
+          <KPICard
+            icon={<Phone className="w-5 h-5" />}
+            label="Calls gebucht"
+            value={fmt(kpi.totalCalls)}
+            sub={`${fmtPct(kpi.callRate)} Conv.`}
+            color="purple"
+            theme={theme}
+          />
+          <KPICard
+            icon={<Euro className="w-5 h-5" />}
+            label="Ad Spend"
+            value={fmtEur(kpi.totalSpend)}
+            sub={kpi.spendIsEstimated ? "geschaetzt" : "Meta API"}
+            color="amber"
+            theme={theme}
+          />
+        </div>
+
+        {/* Cost Metrics */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <MetricCard
+            label="Cost / Response"
+            value={fmtEur(kpi.costPerResponse)}
+          />
+          <MetricCard
+            label="Cost / Qualifiziert"
+            value={fmtEur(kpi.costPerQualified)}
+          />
+          <MetricCard
+            label="Cost / Call"
+            value={fmtEur(kpi.costPerCall)}
+          />
+        </div>
+
+        {/* Chart + Funnel */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Performance Chart */}
+          <div className="lg:col-span-2 bg-surface-card border border-edge rounded-2xl p-5">
+            <h2 className="text-sm font-medium text-content-secondary mb-4 flex items-center gap-2">
+              <TrendingUp className="w-4 h-4" /> Taegliche Performance
+            </h2>
+            {daily.length > 0 ? (
+              <ResponsiveContainer width="100%" height={280}>
+                <AreaChart data={daily}>
+                  <defs>
+                    <linearGradient
+                      id="gradResponses"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+                      <stop
+                        offset="5%"
+                        stopColor="#3b82f6"
+                        stopOpacity={0.3}
+                      />
+                      <stop
+                        offset="95%"
+                        stopColor="#3b82f6"
+                        stopOpacity={0}
+                      />
+                    </linearGradient>
+                    <linearGradient
+                      id="gradQualified"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+                      <stop
+                        offset="5%"
+                        stopColor="#22c55e"
+                        stopOpacity={0.3}
+                      />
+                      <stop
+                        offset="95%"
+                        stopColor="#22c55e"
+                        stopOpacity={0}
+                      />
+                    </linearGradient>
+                    <linearGradient
+                      id="gradCalls"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+                      <stop
+                        offset="5%"
+                        stopColor="#a855f7"
+                        stopOpacity={0.3}
+                      />
+                      <stop
+                        offset="95%"
+                        stopColor="#a855f7"
+                        stopOpacity={0}
+                      />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke={chart.grid}
+                  />
+                  <XAxis
+                    dataKey="date"
+                    tickFormatter={(v: string) => v.slice(5)}
+                    stroke={chart.axis}
+                    fontSize={11}
+                  />
+                  <YAxis stroke={chart.axis} fontSize={11} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: chart.tooltipBg,
+                      border: `1px solid ${chart.tooltipBorder}`,
+                      borderRadius: "8px",
+                      fontSize: "12px",
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="responses"
+                    name="Responses"
+                    stroke="#3b82f6"
+                    fill="url(#gradResponses)"
+                    strokeWidth={2}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="qualified"
+                    name="Qualifiziert"
+                    stroke="#22c55e"
+                    fill="url(#gradQualified)"
+                    strokeWidth={2}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="calls"
+                    name="Calls"
+                    stroke="#a855f7"
+                    fill="url(#gradCalls)"
+                    strokeWidth={2}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="h-[280px] flex items-center justify-center text-content-muted text-sm">
+                Keine Daten fuer diesen Zeitraum
+              </div>
+            )}
+          </div>
+
+          {/* Funnel */}
+          <div className="bg-surface-card border border-edge rounded-2xl p-5">
+            <h2 className="text-sm font-medium text-content-secondary mb-4">
+              Funnel
+            </h2>
+            <div className="space-y-3">
+              {funnel.map((step, i) => {
+                const maxVal = Math.max(...funnel.map((s) => s.value), 1);
+                const pct = (step.value / maxVal) * 100;
+                const colors = [
+                  "bg-blue-500",
+                  "bg-green-500",
+                  "bg-purple-500",
+                ];
+                return (
+                  <div key={step.label}>
+                    <div className="flex justify-between text-sm mb-1">
+                      <span className="text-content-secondary">
+                        {step.label}
+                      </span>
+                      <span className="font-medium">{fmt(step.value)}</span>
+                    </div>
+                    <div className="h-8 bg-surface-raised rounded-lg overflow-hidden">
+                      <div
+                        className={`h-full ${colors[i]} rounded-lg transition-all duration-500`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    {i < funnel.length - 1 && funnel[i].value > 0 && (
+                      <p className="text-xs text-content-muted mt-1">
+                        {"→"}{" "}
+                        {(
+                          (funnel[i + 1].value / funnel[i].value) *
+                          100
+                        ).toFixed(1)}
+                        % Conversion
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Funnel-Hinweis */}
+            <div className="mt-4 p-3 bg-surface-raised/50 rounded-lg">
+              <p className="text-xs text-content-secondary">
+                Typeform und Calendly sind unabhaengige Datenquellen. Calls
+                koennen &gt; Qualifiziert sein, da manche direkt buchen.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Upcoming Calls + Meta Ads */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Upcoming Calls */}
+          <div className="bg-surface-card border border-edge rounded-2xl p-5">
+            <h2 className="text-sm font-medium text-content-secondary mb-4 flex items-center gap-2">
+              <Calendar className="w-4 h-4" />
+              Naechste Calls
+              {upcoming.total > 0 && (
+                <span className="ml-auto bg-blue-600/20 text-blue-500 text-xs font-medium px-2 py-0.5 rounded-full">
+                  {upcoming.total}
+                </span>
+              )}
+            </h2>
+            {upcoming.error ? (
+              <p className="text-red-500 text-sm">{upcoming.error}</p>
+            ) : upcoming.groups.length === 0 ? (
+              <p className="text-content-muted text-sm">
+                Keine anstehenden Calls
+              </p>
+            ) : (
+              <div className="space-y-4 max-h-80 overflow-y-auto pr-1">
+                {upcoming.groups.map((group) => (
+                  <div key={group.date}>
+                    <p className="text-xs font-medium text-content-secondary uppercase tracking-wider mb-2">
+                      {group.label}
+                    </p>
+                    <div className="space-y-2">
+                      {group.events.map((evt, i) => (
+                        <div
+                          key={i}
+                          className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-raised/50"
+                        >
+                          <span className="text-sm font-mono text-blue-500 w-12">
+                            {evt.time}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-sm truncate">{evt.name}</p>
+                            {evt.email && (
+                              <p className="text-xs text-content-muted truncate">
+                                {evt.email}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Meta Ads Table */}
+          <div className="bg-surface-card border border-edge rounded-2xl p-5">
+            <h2 className="text-sm font-medium text-content-secondary mb-4 flex items-center gap-2">
+              <BarChart3 className="w-4 h-4" />
+              Meta Ads Performance
+              {!data.metaConnected && (
+                <span className="ml-auto text-xs text-content-muted">
+                  nicht verbunden
+                </span>
+              )}
+            </h2>
+            {metaAds.error ? (
+              <p className="text-red-500 text-sm">{metaAds.error}</p>
+            ) : metaAds.rows.length === 0 ? (
+              <div className="text-center py-8">
+                <BarChart3 className="w-8 h-8 text-content-dim mx-auto mb-2" />
+                <p className="text-content-muted text-sm">
+                  {data.metaConnected
+                    ? "Keine Anzeigen in diesem Zeitraum"
+                    : "Meta Ads API nicht verbunden"}
+                </p>
+                {!data.metaConnected && (
+                  <p className="text-content-dim text-xs mt-1">
+                    META_ACCESS_TOKEN und META_AD_ACCOUNT_ID in .env setzen
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-content-secondary text-xs uppercase tracking-wider border-b border-edge">
+                      <th className="text-left pb-2 pr-3">Anzeige</th>
+                      <th className="text-right pb-2 px-2">Spend</th>
+                      <th className="text-right pb-2 px-2">Klicks</th>
+                      <th className="text-right pb-2 px-2">CTR</th>
+                      <th className="text-right pb-2 pl-2">CPL</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {metaAds.rows.slice(0, 15).map((ad) => (
+                      <tr
+                        key={ad.ad_id}
+                        className="border-b border-edge/50 hover:bg-surface-raised/30"
+                      >
+                        <td className="py-2 pr-3">
+                          <p className="truncate max-w-[180px]">
+                            {ad.ad_name}
+                          </p>
+                          <p className="text-xs text-content-muted truncate max-w-[180px]">
+                            {ad.campaign_name}
+                          </p>
+                        </td>
+                        <td className="text-right px-2 font-mono text-xs">
+                          {fmtEur(ad.spend)}
+                        </td>
+                        <td className="text-right px-2 font-mono text-xs">
+                          {fmt(ad.clicks)}
+                        </td>
+                        <td className="text-right px-2 font-mono text-xs">
+                          {ad.ctr.toFixed(2)}%
+                        </td>
+                        <td className="text-right pl-2 font-mono text-xs">
+                          {ad.cost_per_conversion !== null
+                            ? fmtEur(ad.cost_per_conversion)
+                            : "–"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Spend Chart (wenn Meta verbunden) */}
+        {data.metaConnected && daily.some((d) => d.spend > 0) && (
+          <div className="bg-surface-card border border-edge rounded-2xl p-5">
+            <h2 className="text-sm font-medium text-content-secondary mb-4 flex items-center gap-2">
+              <Euro className="w-4 h-4" /> Taeglicher Ad Spend
+            </h2>
+            <ResponsiveContainer width="100%" height={200}>
+              <BarChart data={daily.filter((d) => d.spend > 0)}>
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke={chart.grid}
+                />
+                <XAxis
+                  dataKey="date"
+                  tickFormatter={(v: string) => v.slice(5)}
+                  stroke={chart.axis}
+                  fontSize={11}
+                />
+                <YAxis stroke={chart.axis} fontSize={11} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: chart.tooltipBg,
+                    border: `1px solid ${chart.tooltipBorder}`,
+                    borderRadius: "8px",
+                    fontSize: "12px",
+                  }}
+                  formatter={(v) => fmtEur(Number(v ?? 0))}
+                />
+                <Bar dataKey="spend" name="Spend" radius={[4, 4, 0, 0]}>
+                  {daily
+                    .filter((d) => d.spend > 0)
+                    .map((_, i) => (
+                      <Cell key={i} fill="#f59e0b" fillOpacity={0.7} />
+                    ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+
+        {/* Footer */}
+        <footer className="text-center text-xs text-content-dim py-4">
+          DSU Platinum Analytics · Auto-Refresh alle 5 Min ·{" "}
+          {data.range.since} bis {data.range.until}
+        </footer>
+      </main>
+    </div>
+  );
+}
+
+/* ── Sub-Components ─────────────────────────────────── */
+
+function KPICard({
+  icon,
+  label,
+  value,
+  sub,
+  color,
+  theme,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  sub?: string;
+  color: "blue" | "green" | "purple" | "amber";
+  theme: "dark" | "light";
+}) {
+  const dark = {
+    blue: "bg-blue-600/15 text-blue-400",
+    green: "bg-green-600/15 text-green-400",
+    purple: "bg-purple-600/15 text-purple-400",
+    amber: "bg-amber-600/15 text-amber-400",
+  };
+  const light = {
+    blue: "bg-blue-100 text-blue-600",
+    green: "bg-green-100 text-green-600",
+    purple: "bg-purple-100 text-purple-600",
+    amber: "bg-amber-100 text-amber-600",
+  };
+  const colors = theme === "dark" ? dark[color] : light[color];
+
+  return (
+    <div className="bg-surface-card border border-edge rounded-2xl p-5">
+      <div className="flex items-center gap-2 mb-3">
+        <div
+          className={`w-8 h-8 rounded-lg flex items-center justify-center ${colors}`}
+        >
+          {icon}
+        </div>
+        <span className="text-xs text-content-secondary">{label}</span>
+      </div>
+      <p className="text-2xl font-bold">{value}</p>
+      {sub && <p className="text-xs text-content-muted mt-1">{sub}</p>}
+    </div>
+  );
+}
+
+function MetricCard({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="bg-surface-card border border-edge rounded-xl p-4 flex items-center justify-between">
+      <span className="text-sm text-content-secondary">{label}</span>
+      <span className="text-lg font-semibold">{value}</span>
+    </div>
+  );
+}

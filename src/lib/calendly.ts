@@ -1,0 +1,184 @@
+const CALENDLY_BASE = "https://api.calendly.com";
+
+export interface CalendlyRow {
+  date: string;
+  name: string;
+}
+
+export interface CalendlyGroup {
+  date: string;
+  label: string;
+  events: { time: string; name: string; email: string }[];
+}
+
+async function getJson(url: string, token: string) {
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(`Calendly API ${res.status}`);
+  return res.json();
+}
+
+function berlinDay(iso: string): string {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(
+    new Date(iso)
+  );
+}
+
+function berlinTime(iso: string): string {
+  return new Intl.DateTimeFormat("de-DE", {
+    timeZone: "Europe/Berlin",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(iso));
+}
+
+async function getUserUri(token: string): Promise<string | null> {
+  try {
+    const me = await getJson(`${CALENDLY_BASE}/users/me`, token);
+    return me.resource?.uri ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function loadCalendly(
+  since: string,
+  until: string
+): Promise<{ rows: CalendlyRow[]; error: string | null }> {
+  const token = process.env.CALENDLY_TOKEN;
+  if (!token) return { rows: [], error: "Calendly nicht konfiguriert" };
+
+  try {
+    const userUri = await getUserUri(token);
+    if (!userUri) return { rows: [], error: "Calendly User nicht gefunden" };
+
+    const params = new URLSearchParams({
+      user: userUri,
+      min_start_time: `${since}T00:00:00Z`,
+      max_start_time: `${until}T23:59:59Z`,
+      count: "100",
+    });
+    const base = `${CALENDLY_BASE}/scheduled_events?${params}`;
+
+    const events: Array<{
+      status?: string;
+      start_time?: string;
+      name?: string;
+    }> = [];
+    let url: string | null = base;
+    for (let page = 0; page < 5 && url; page++) {
+      const payload = await getJson(url, token);
+      events.push(...(payload.collection ?? []));
+      url = payload.pagination?.next_page ?? null;
+    }
+
+    const rows: CalendlyRow[] = events
+      .filter((e) => e.status !== "canceled")
+      .map((e) => ({
+        date: (e.start_time ?? "").slice(0, 10),
+        name: e.name ?? "Call",
+      }));
+
+    return { rows, error: null };
+  } catch (error) {
+    const msg =
+      error instanceof Error ? error.message : "Calendly nicht erreichbar";
+    return { rows: [], error: msg };
+  }
+}
+
+export async function loadUpcomingCalendly(): Promise<{
+  groups: CalendlyGroup[];
+  total: number;
+  error: string | null;
+}> {
+  const token = process.env.CALENDLY_TOKEN;
+  if (!token)
+    return { groups: [], total: 0, error: "Calendly nicht konfiguriert" };
+
+  try {
+    const userUri = await getUserUri(token);
+    if (!userUri)
+      return { groups: [], total: 0, error: "Calendly User nicht gefunden" };
+
+    const params = new URLSearchParams({
+      user: userUri,
+      min_start_time: new Date().toISOString(),
+      max_start_time: new Date(
+        Date.now() + 60 * 86400000
+      ).toISOString(),
+      status: "active",
+      count: "100",
+    });
+    const base = `${CALENDLY_BASE}/scheduled_events?${params}`;
+
+    interface CalendlyEvent {
+      uri?: string;
+      start_time?: string;
+      name?: string;
+    }
+
+    const events: CalendlyEvent[] = [];
+    let url: string | null = base;
+    for (let page = 0; page < 5 && url; page++) {
+      const payload = await getJson(url, token);
+      events.push(...(payload.collection ?? []));
+      url = payload.pagination?.next_page ?? null;
+    }
+
+    // Invitees laden für E-Mail
+    const withInvitees = await Promise.all(
+      events.map(async (event) => {
+        let email = "";
+        try {
+          const eventUuid = event.uri?.split("/").pop();
+          if (eventUuid) {
+            const inv = await getJson(
+              `${CALENDLY_BASE}/scheduled_events/${eventUuid}/invitees?count=1`,
+              token
+            );
+            email = inv.collection?.[0]?.email ?? "";
+          }
+        } catch {
+          // Invitee-Daten sind optional
+        }
+        return {
+          date: berlinDay(event.start_time ?? ""),
+          time: berlinTime(event.start_time ?? ""),
+          name: event.name ?? "Call",
+          email,
+        };
+      })
+    );
+
+    // Nach Datum gruppieren
+    const grouped = new Map<string, CalendlyGroup>();
+    for (const e of withInvitees) {
+      if (!grouped.has(e.date)) {
+        const d = new Date(e.date + "T12:00:00");
+        const label = d.toLocaleDateString("de-DE", {
+          weekday: "short",
+          day: "numeric",
+          month: "short",
+        });
+        grouped.set(e.date, { date: e.date, label, events: [] });
+      }
+      grouped.get(e.date)!.events.push({
+        time: e.time,
+        name: e.name,
+        email: e.email,
+      });
+    }
+
+    const groups = [...grouped.values()].sort((a, b) =>
+      a.date.localeCompare(b.date)
+    );
+
+    return { groups, total: withInvitees.length, error: null };
+  } catch (error) {
+    const msg =
+      error instanceof Error ? error.message : "Calendly nicht erreichbar";
+    return { groups: [], total: 0, error: msg };
+  }
+}
