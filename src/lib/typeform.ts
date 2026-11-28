@@ -1,5 +1,9 @@
 const TYPEFORM_BASE = "https://api.typeform.com";
 
+// Qualifikations-Schwelle: Erst ab "500 bis 1000" aufwaerts ist qualifiziert.
+// "unter 200" und "200 bis 500" sind NICHT qualifiziert.
+const QUALIFICATION_THRESHOLD = 500;
+
 interface TypeformField {
   id: string;
   ref: string;
@@ -47,16 +51,15 @@ function parseAmounts(text: string): number[] {
     .filter((n) => !isNaN(n));
 }
 
-function isQualified(label: string, threshold: number): boolean {
+function isQualified(label: string): boolean {
   const text = label.toLowerCase();
   const amounts = parseAmounts(text);
   if (!amounts.length) return false;
+  // Entscheidend ist die UNTERE Grenze des Bereichs.
+  // "200 bis 500" -> min=200 -> nicht qualifiziert
+  // "500 bis 1000" -> min=500 -> qualifiziert
   const lower = Math.min(...amounts);
-  const upper = Math.max(...amounts);
-  if (/(unter|below|less than|kleiner|bis)/.test(text)) return upper > threshold;
-  if (/(über|ueber|above|more than|mehr als|\bab\b)/.test(text))
-    return lower >= threshold;
-  return upper >= threshold;
+  return lower >= QUALIFICATION_THRESHOLD;
 }
 
 function pickBudgetField(
@@ -77,8 +80,7 @@ async function getJson(url: string, token: string) {
 
 export async function loadTypeform(
   since: string,
-  until: string,
-  threshold: number
+  until: string
 ): Promise<{ rows: TypeformRow[]; error: string | null; budgetField: string | null }> {
   const token = process.env.TYPEFORM_TOKEN;
   const formId = process.env.TYPEFORM_FORM_ID;
@@ -130,7 +132,7 @@ export async function loadTypeform(
         date: (response.submitted_at ?? response.landed_at ?? "").slice(0, 10),
         email: answerText(emailAnswer) || "",
         budget,
-        qualified: isQualified(budget, threshold),
+        qualified: isQualified(budget),
       };
     });
 

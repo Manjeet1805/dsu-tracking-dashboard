@@ -305,6 +305,7 @@ export default function Dashboard() {
   const [showCustom, setShowCustom] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [showPw, setShowPw] = useState(false);
+  const [dailyBudget, setDailyBudget] = useState("750");
 
   /* ── Theme ───────────────────────────────────────── */
   useEffect(() => {
@@ -339,6 +340,7 @@ export default function Dashboard() {
       setError(null);
       try {
         const params = new URLSearchParams({ pw: password });
+        if (dailyBudget) params.set("dailyBudget", dailyBudget);
         if (from && to) {
           params.set("from", from);
           params.set("to", to);
@@ -361,7 +363,7 @@ export default function Dashboard() {
         setLoading(false);
       }
     },
-    [password]
+    [password, dailyBudget]
   );
 
   const handleLogin = (e: React.FormEvent) => {
@@ -583,6 +585,30 @@ export default function Dashboard() {
             </button>
           </div>
         </div>
+
+        {/* Daily Budget (wenn Meta nicht verbunden) */}
+        {!data.metaConnected && (
+          <div className="flex items-center gap-3">
+            <label className="text-sm text-content-secondary whitespace-nowrap">
+              Taegl. Ad Budget (geschaetzt):
+            </label>
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                value={dailyBudget}
+                onChange={(e) => setDailyBudget(e.target.value)}
+                onBlur={() => {
+                  if (showCustom) fetchData("", customFrom, customTo);
+                  else fetchData(selectedDays);
+                }}
+                className="w-24 px-3 py-2 bg-surface-card border border-edge rounded-lg text-sm text-content focus:outline-none focus:border-blue-500"
+                min="0"
+                step="50"
+              />
+              <span className="text-sm text-content-muted">€ / Tag</span>
+            </div>
+          </div>
+        )}
 
         {/* Fehler-Banner */}
         {hasErrors && (

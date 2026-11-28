@@ -30,13 +30,13 @@ export async function GET(req: NextRequest) {
     range = buildRange(Number(days) || 30);
   }
 
-  const threshold = Number(process.env.QUALIFICATION_THRESHOLD) || 500;
-  const dailyBudget = Number(process.env.DEFAULT_DAILY_BUDGET) || 750;
+  
+  const dailyBudget = Number(req.nextUrl.searchParams.get("dailyBudget")) || 750;
 
   /* ── Daten parallel laden ─────────────────────────── */
   const [typeform, calendly, upcoming, metaAds, metaSpend] =
     await Promise.all([
-      loadTypeform(range.since, range.until, threshold),
+      loadTypeform(range.since, range.until),
       loadCalendly(range.since, range.until),
       loadUpcomingCalendly(),
       loadMetaAds(range.since, range.until),
@@ -124,7 +124,6 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     range,
     rangeDays,
-    threshold,
     metaConnected: !!(
       process.env.META_ACCESS_TOKEN && process.env.META_AD_ACCOUNT_ID
     ),
