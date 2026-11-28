@@ -53,30 +53,38 @@ export async function loadCalendly(
     const userUri = await getUserUri(token);
     if (!userUri) return { rows: [], error: "Calendly User nicht gefunden" };
 
+    // Lade Events mit breitem Zeitfenster (Calls koennen weit in der Zukunft liegen)
+    // Dann filtern wir nach created_at (Buchungsdatum), nicht start_time
     const params = new URLSearchParams({
       user: userUri,
       min_start_time: `${since}T00:00:00Z`,
-      max_start_time: `${until}T23:59:59Z`,
       count: "100",
+      sort: "start_time:asc",
     });
     const base = `${CALENDLY_BASE}/scheduled_events?${params}`;
 
     const events: Array<{
       status?: string;
       start_time?: string;
+      created_at?: string;
       name?: string;
     }> = [];
     let url: string | null = base;
-    for (let page = 0; page < 5 && url; page++) {
+    for (let page = 0; page < 10 && url; page++) {
       const payload = await getJson(url, token);
       events.push(...(payload.collection ?? []));
       url = payload.pagination?.next_page ?? null;
     }
 
+    // Filtern nach Buchungsdatum (created_at) im gewuenschten Zeitraum
     const rows: CalendlyRow[] = events
-      .filter((e) => e.status !== "canceled")
+      .filter((e) => {
+        if (e.status === "canceled") return false;
+        const createdDay = berlinDay(e.created_at ?? e.start_time ?? "");
+        return createdDay >= since && createdDay <= until;
+      })
       .map((e) => ({
-        date: (e.start_time ?? "").slice(0, 10),
+        date: berlinDay(e.created_at ?? e.start_time ?? ""),
         name: e.name ?? "Call",
       }));
 
