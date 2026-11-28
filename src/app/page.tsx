@@ -17,6 +17,7 @@ import {
   Moon,
   Eye,
   EyeOff,
+  LogOut,
 } from "lucide-react";
 import {
   AreaChart,
@@ -121,6 +122,8 @@ function ParticleBackground({ theme }: { theme: "dark" | "light" }) {
     if (!ctx) return;
 
     let animId: number;
+    const mouse = { x: -9999, y: -9999 };
+
     const particles: {
       x: number;
       y: number;
@@ -137,14 +140,22 @@ function ParticleBackground({ theme }: { theme: "dark" | "light" }) {
     resize();
     window.addEventListener("resize", resize);
 
-    for (let i = 0; i < 70; i++) {
+    const handleMouse = (e: MouseEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      mouse.x = e.clientX - rect.left;
+      mouse.y = e.clientY - rect.top;
+    };
+    window.addEventListener("mousemove", handleMouse);
+
+    // 150 particles
+    for (let i = 0; i < 150; i++) {
       particles.push({
         x: Math.random() * canvas.width,
         y: Math.random() * canvas.height,
-        vx: (Math.random() - 0.5) * 0.4,
-        vy: (Math.random() - 0.5) * 0.4,
-        size: Math.random() * 2 + 0.5,
-        opacity: Math.random() * 0.5 + 0.1,
+        vx: (Math.random() - 0.5) * 0.5,
+        vy: (Math.random() - 0.5) * 0.5,
+        size: Math.random() * 2.5 + 0.5,
+        opacity: Math.random() * 0.6 + 0.15,
       });
     }
 
@@ -154,29 +165,83 @@ function ParticleBackground({ theme }: { theme: "dark" | "light" }) {
       const isLight = theme === "light";
       const rgb = isLight ? "79, 70, 229" : "129, 140, 248";
 
+      // Draw mouse glow
+      if (mouse.x > 0 && mouse.y > 0) {
+        const grad = ctx.createRadialGradient(
+          mouse.x,
+          mouse.y,
+          0,
+          mouse.x,
+          mouse.y,
+          150
+        );
+        grad.addColorStop(0, `rgba(${rgb}, ${isLight ? 0.08 : 0.12})`);
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(mouse.x - 150, mouse.y - 150, 300, 300);
+      }
+
       particles.forEach((p) => {
+        // Mouse repulsion
+        const dx = p.x - mouse.x;
+        const dy = p.y - mouse.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < 130 && dist > 0) {
+          const force = ((130 - dist) / 130) * 1.2;
+          p.vx += (dx / dist) * force * 0.3;
+          p.vy += (dy / dist) * force * 0.3;
+        }
+
+        // Dampen velocity
+        p.vx *= 0.98;
+        p.vy *= 0.98;
+
+        // Base drift
+        p.vx += (Math.random() - 0.5) * 0.02;
+        p.vy += (Math.random() - 0.5) * 0.02;
+
+        // Clamp speed
+        const speed = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+        if (speed > 2) {
+          p.vx = (p.vx / speed) * 2;
+          p.vy = (p.vy / speed) * 2;
+        }
+
         p.x += p.vx;
         p.y += p.vy;
-        if (p.x < 0 || p.x > canvas.width) p.vx *= -1;
-        if (p.y < 0 || p.y > canvas.height) p.vy *= -1;
+
+        // Wrap around
+        if (p.x < -10) p.x = canvas.width + 10;
+        if (p.x > canvas.width + 10) p.x = -10;
+        if (p.y < -10) p.y = canvas.height + 10;
+        if (p.y > canvas.height + 10) p.y = -10;
+
+        // Glow near mouse
+        const mouseDist = Math.sqrt(
+          (p.x - mouse.x) ** 2 + (p.y - mouse.y) ** 2
+        );
+        const glowBoost = mouseDist < 200 ? (200 - mouseDist) / 200 : 0;
+        const drawOpacity = Math.min(p.opacity + glowBoost * 0.5, 1);
+        const drawSize = p.size + glowBoost * 1.5;
 
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${rgb}, ${p.opacity * (isLight ? 0.7 : 1)})`;
+        ctx.arc(p.x, p.y, drawSize, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${rgb}, ${drawOpacity * (isLight ? 0.6 : 1)})`;
         ctx.fill();
       });
 
+      // Connection lines
       for (let i = 0; i < particles.length; i++) {
         for (let j = i + 1; j < particles.length; j++) {
           const dx = particles[i].x - particles[j].x;
           const dy = particles[i].y - particles[j].y;
           const dist = Math.sqrt(dx * dx + dy * dy);
-          if (dist < 140) {
+          if (dist < 120) {
             ctx.beginPath();
             ctx.moveTo(particles[i].x, particles[i].y);
             ctx.lineTo(particles[j].x, particles[j].y);
-            ctx.strokeStyle = `rgba(${rgb}, ${(isLight ? 0.1 : 0.12) * (1 - dist / 140)})`;
-            ctx.lineWidth = 0.5;
+            ctx.strokeStyle = `rgba(${rgb}, ${(isLight ? 0.08 : 0.1) * (1 - dist / 120)})`;
+            ctx.lineWidth = 0.6;
             ctx.stroke();
           }
         }
@@ -189,6 +254,7 @@ function ParticleBackground({ theme }: { theme: "dark" | "light" }) {
     return () => {
       cancelAnimationFrame(animId);
       window.removeEventListener("resize", resize);
+      window.removeEventListener("mousemove", handleMouse);
     };
   }, [theme]);
 
@@ -258,6 +324,14 @@ export default function Dashboard() {
   const toggleTheme = () =>
     setTheme((t) => (t === "dark" ? "light" : "dark"));
 
+  /* ── Logout ──────────────────────────────────────── */
+  const handleLogout = () => {
+    setAuthed(false);
+    setData(null);
+    setPassword("");
+    setError(null);
+  };
+
   /* ── Data Fetching ───────────────────────────────── */
   const fetchData = useCallback(
     async (days: string, from?: string, to?: string) => {
@@ -324,10 +398,11 @@ export default function Dashboard() {
 
   /* ── Chart Colors (theme-aware) ──────────────────── */
   const chart = {
-    grid: theme === "dark" ? "#1f2937" : "#e2e8f0",
-    axis: theme === "dark" ? "#6b7280" : "#94a3b8",
-    tooltipBg: theme === "dark" ? "#111827" : "#ffffff",
-    tooltipBorder: theme === "dark" ? "#374151" : "#e2e8f0",
+    grid: theme === "dark" ? "#334155" : "#e2e8f0",
+    axis: theme === "dark" ? "#64748b" : "#94a3b8",
+    tooltipBg: theme === "dark" ? "#1e293b" : "#ffffff",
+    tooltipBorder: theme === "dark" ? "#475569" : "#e2e8f0",
+    tooltipText: theme === "dark" ? "#f1f5f9" : "#0f172a",
   };
 
   /* ── Login Screen ────────────────────────────────── */
@@ -340,12 +415,22 @@ export default function Dashboard() {
         <ThemeToggle
           theme={theme}
           onToggle={toggleTheme}
-          className="fixed top-5 right-5 z-20 bg-surface-card/50 backdrop-blur-sm"
+          className="fixed top-5 right-5 z-20 bg-surface-card/60 backdrop-blur-sm"
         />
 
         <form
           onSubmit={handleLogin}
-          className="login-card relative z-10 backdrop-blur-xl bg-surface-card/70 border border-edge rounded-3xl p-10 w-full max-w-sm space-y-7 hover:border-indigo-500/30 transition-colors"
+          className="login-card relative z-10 backdrop-blur-xl border rounded-3xl p-10 w-full max-w-sm space-y-7 hover:border-indigo-500/40 transition-colors"
+          style={{
+            background:
+              theme === "dark"
+                ? "rgba(30, 41, 59, 0.55)"
+                : "rgba(255, 255, 255, 0.85)",
+            borderColor:
+              theme === "dark"
+                ? "rgba(99, 102, 241, 0.2)"
+                : "rgba(99, 102, 241, 0.15)",
+          }}
         >
           <div className="text-center">
             <div className="login-icon inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-indigo-500/20 mb-5">
@@ -363,7 +448,13 @@ export default function Dashboard() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Passwort"
-              className="login-input w-full px-4 py-3.5 pr-12 bg-surface-raised/50 border border-edge-secondary rounded-xl text-content placeholder-content-muted focus:outline-none transition-all"
+              className="login-input w-full px-4 py-3.5 pr-12 rounded-xl text-content placeholder-content-muted focus:outline-none transition-all"
+              style={{
+                background:
+                  theme === "dark"
+                    ? "rgba(51, 65, 85, 0.5)"
+                    : "rgba(255, 255, 255, 0.7)",
+              }}
             />
             <button
               type="button"
@@ -387,7 +478,7 @@ export default function Dashboard() {
           <button
             type="submit"
             disabled={loading || !password}
-            className="login-btn w-full py-3.5 text-white font-semibold rounded-xl transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+            className="login-btn w-full py-4 text-white font-bold text-base rounded-xl transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
           >
             {loading ? (
               <Loader2 className="w-5 h-5 animate-spin" />
@@ -409,7 +500,7 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen bg-surface text-content">
       {/* Header */}
-      <header className="border-b border-edge bg-surface-card/60 backdrop-blur-sm sticky top-0 z-30">
+      <header className="border-b border-edge bg-surface-card/80 backdrop-blur-sm sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-blue-600/20 flex items-center justify-center">
@@ -438,6 +529,13 @@ export default function Dashboard() {
                 className={`w-[18px] h-[18px] ${loading ? "animate-spin" : ""}`}
               />
             </button>
+            <button
+              onClick={handleLogout}
+              className="p-2 rounded-xl border border-edge hover:bg-surface-raised transition-all text-content-secondary hover:text-red-500"
+              title="Abmelden"
+            >
+              <LogOut className="w-[18px] h-[18px]" />
+            </button>
           </div>
         </div>
       </header>
@@ -452,7 +550,7 @@ export default function Dashboard() {
               className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
                 selectedDays === opt.days && !showCustom
                   ? "bg-blue-600 text-white"
-                  : "bg-surface-raised text-content-secondary hover:bg-surface-hover"
+                  : "bg-surface-card text-content-secondary hover:bg-surface-raised border border-edge"
               }`}
             >
               {opt.label}
@@ -463,14 +561,14 @@ export default function Dashboard() {
               type="date"
               value={customFrom}
               onChange={(e) => setCustomFrom(e.target.value)}
-              className="px-3 py-2 bg-surface-raised border border-edge-secondary rounded-lg text-sm text-content focus:outline-none focus:border-blue-500"
+              className="px-3 py-2 bg-surface-card border border-edge rounded-lg text-sm text-content focus:outline-none focus:border-blue-500"
             />
             <span className="text-content-muted">—</span>
             <input
               type="date"
               value={customTo}
               onChange={(e) => setCustomTo(e.target.value)}
-              className="px-3 py-2 bg-surface-raised border border-edge-secondary rounded-lg text-sm text-content focus:outline-none focus:border-blue-500"
+              className="px-3 py-2 bg-surface-card border border-edge rounded-lg text-sm text-content focus:outline-none focus:border-blue-500"
             />
             <button
               onClick={handleCustomRange}
@@ -478,7 +576,7 @@ export default function Dashboard() {
               className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
                 showCustom
                   ? "bg-blue-600 text-white"
-                  : "bg-surface-raised text-content-secondary hover:bg-surface-hover disabled:opacity-50"
+                  : "bg-surface-card text-content-secondary hover:bg-surface-raised border border-edge disabled:opacity-50"
               }`}
             >
               Zeitraum
@@ -644,7 +742,9 @@ export default function Dashboard() {
                       border: `1px solid ${chart.tooltipBorder}`,
                       borderRadius: "8px",
                       fontSize: "12px",
+                      color: chart.tooltipText,
                     }}
+                    labelStyle={{ color: chart.tooltipText }}
                   />
                   <Area
                     type="monotone"
@@ -885,7 +985,9 @@ export default function Dashboard() {
                     border: `1px solid ${chart.tooltipBorder}`,
                     borderRadius: "8px",
                     fontSize: "12px",
+                    color: chart.tooltipText,
                   }}
+                  labelStyle={{ color: chart.tooltipText }}
                   formatter={(v) => fmtEur(Number(v ?? 0))}
                 />
                 <Bar dataKey="spend" name="Spend" radius={[4, 4, 0, 0]}>
