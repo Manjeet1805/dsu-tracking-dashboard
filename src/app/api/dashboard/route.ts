@@ -110,10 +110,9 @@ export async function GET(req: NextRequest) {
   const rangeDays =
     Math.ceil((untilDate.getTime() - sinceDate.getTime()) / msPerDay) || 1;
 
-  // Falls kein Meta: geschätzter Spend aus per-day Budgets oder Default
-  let estimatedSpend = totalSpend;
-  if (totalSpend === 0) {
-    estimatedSpend = 0;
+  // Manuelles Budget: immer aus per-day Budgets oder Default berechnen
+  let estimatedSpend = 0;
+  {
     const cur = new Date(range.since + "T00:00:00");
     const end = new Date(range.until + "T00:00:00");
     while (cur <= end) {
@@ -159,7 +158,7 @@ export async function GET(req: NextRequest) {
       qualifiedCount,
       totalCalls,
       totalSpend: estimatedSpend,
-      spendIsEstimated: totalSpend === 0,
+      spendIsEstimated: true,
       costPerResponse: round(costPerResponse),
       costPerQualified: round(costPerQualified),
       costPerCall: round(costPerCall),

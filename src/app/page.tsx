@@ -632,9 +632,8 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Budget-Verwaltung (wenn Meta nicht verbunden) */}
-        {!data.metaConnected && (
-          <div className="bg-surface-card border border-edge rounded-2xl p-5 space-y-4">
+        {/* Budget-Verwaltung */}
+        <div className="bg-surface-card border border-edge rounded-2xl p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-medium text-content-secondary flex items-center gap-2">
                 <Euro className="w-4 h-4" /> Budget-Verwaltung
@@ -804,7 +803,6 @@ export default function Dashboard() {
               </div>
             )}
           </div>
-        )}
 
         {/* Fehler-Banner */}
         {hasErrors && (
@@ -1183,10 +1181,10 @@ export default function Dashboard() {
         </div>
 
         {/* Spend Chart (wenn Meta verbunden) */}
-        {data.metaConnected && daily.some((d) => d.spend > 0) && (
+        {daily.some((d) => d.spend > 0) && (
           <div className="bg-surface-card border border-edge rounded-2xl p-5">
             <h2 className="text-sm font-medium text-content-secondary mb-4 flex items-center gap-2">
-              <Euro className="w-4 h-4" /> Taeglicher Ad Spend
+              <Euro className="w-4 h-4" /> Taegliches Budget
             </h2>
             <ResponsiveContainer width="100%" height={200}>
               <BarChart data={daily.filter((d) => d.spend > 0)}>
