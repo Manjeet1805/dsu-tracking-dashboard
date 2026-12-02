@@ -670,7 +670,7 @@ export default function Dashboard() {
                 <span className="text-sm text-content-muted">€ / Tag</span>
               </div>
               <span className="text-xs text-content-muted">
-                (wird fuer Tage ohne eigenes Budget verwendet)
+                (wird für Tage ohne eigenes Budget verwendet)
               </span>
             </div>
 
