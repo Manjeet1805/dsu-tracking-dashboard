@@ -18,6 +18,7 @@ import {
   Eye,
   EyeOff,
   LogOut,
+  ChevronDown,
 } from "lucide-react";
 import {
   AreaChart,
@@ -305,13 +306,21 @@ export default function Dashboard() {
   const [showCustom, setShowCustom] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [showPw, setShowPw] = useState(false);
-  const [dailyBudget, setDailyBudget] = useState("750");
+  const [defaultBudget, setDefaultBudget] = useState("750");
+  const [dailyBudgets, setDailyBudgets] = useState<Record<string, string>>({});
+  const [showBudgetEditor, setShowBudgetEditor] = useState(false);
 
-  /* ── Theme ───────────────────────────────────────── */
+  /* ── Theme & Budget aus localStorage laden ────── */
   useEffect(() => {
     try {
       const saved = localStorage.getItem("dsu-theme");
       if (saved === "light" || saved === "dark") setTheme(saved);
+    } catch {}
+    try {
+      const savedDefault = localStorage.getItem("dsu-default-budget");
+      if (savedDefault) setDefaultBudget(savedDefault);
+      const savedDaily = localStorage.getItem("dsu-daily-budgets");
+      if (savedDaily) setDailyBudgets(JSON.parse(savedDaily));
     } catch {}
   }, []);
 
@@ -321,6 +330,18 @@ export default function Dashboard() {
       localStorage.setItem("dsu-theme", theme);
     } catch {}
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("dsu-default-budget", defaultBudget);
+    } catch {}
+  }, [defaultBudget]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("dsu-daily-budgets", JSON.stringify(dailyBudgets));
+    } catch {}
+  }, [dailyBudgets]);
 
   const toggleTheme = () =>
     setTheme((t) => (t === "dark" ? "light" : "dark"));
@@ -340,7 +361,15 @@ export default function Dashboard() {
       setError(null);
       try {
         const params = new URLSearchParams({ pw: password });
-        if (dailyBudget) params.set("dailyBudget", dailyBudget);
+        if (defaultBudget) params.set("defaultBudget", defaultBudget);
+        // Per-Day Budget Overrides mitsenden
+        const budgetOverrides: Record<string, number> = {};
+        for (const [d, amt] of Object.entries(dailyBudgets)) {
+          if (amt !== "") budgetOverrides[d] = Number(amt);
+        }
+        if (Object.keys(budgetOverrides).length > 0) {
+          params.set("dailyBudgets", JSON.stringify(budgetOverrides));
+        }
         if (from && to) {
           params.set("from", from);
           params.set("to", to);
@@ -363,7 +392,7 @@ export default function Dashboard() {
         setLoading(false);
       }
     },
-    [password, dailyBudget]
+    [password, defaultBudget, dailyBudgets]
   );
 
   const handleLogin = (e: React.FormEvent) => {
@@ -495,6 +524,23 @@ export default function Dashboard() {
 
   if (!data) return null;
 
+  /* ── Datums-Range fuer Budget-Editor ──────────────── */
+  const rangeDates: string[] = [];
+  {
+    const [sy, sm, sd] = data.range.since.split("-").map(Number);
+    const [ey, em, ed] = data.range.until.split("-").map(Number);
+    const cur = new Date(sy, sm - 1, sd);
+    const end = new Date(ey, em - 1, ed);
+    while (cur <= end) {
+      const y = cur.getFullYear();
+      const m = String(cur.getMonth() + 1).padStart(2, "0");
+      const d = String(cur.getDate()).padStart(2, "0");
+      rangeDates.push(`${y}-${m}-${d}`);
+      cur.setDate(cur.getDate() + 1);
+    }
+    rangeDates.reverse(); // neueste zuerst
+  }
+
   /* ── Dashboard ────────────────────────────────────── */
   const { kpi, daily, funnel, upcoming, metaAds, errors } = data;
   const hasErrors = Object.values(errors).some(Boolean);
@@ -586,27 +632,177 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Daily Budget (wenn Meta nicht verbunden) */}
+        {/* Budget-Verwaltung (wenn Meta nicht verbunden) */}
         {!data.metaConnected && (
-          <div className="flex items-center gap-3">
-            <label className="text-sm text-content-secondary whitespace-nowrap">
-              Taegl. Ad Budget (geschaetzt):
-            </label>
-            <div className="flex items-center gap-1">
-              <input
-                type="number"
-                value={dailyBudget}
-                onChange={(e) => setDailyBudget(e.target.value)}
-                onBlur={() => {
-                  if (showCustom) fetchData("", customFrom, customTo);
-                  else fetchData(selectedDays);
-                }}
-                className="w-24 px-3 py-2 bg-surface-card border border-edge rounded-lg text-sm text-content focus:outline-none focus:border-blue-500"
-                min="0"
-                step="50"
-              />
-              <span className="text-sm text-content-muted">€ / Tag</span>
+          <div className="bg-surface-card border border-edge rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-medium text-content-secondary flex items-center gap-2">
+                <Euro className="w-4 h-4" /> Budget-Verwaltung
+              </h2>
+              <button
+                onClick={() => setShowBudgetEditor(!showBudgetEditor)}
+                className="text-xs text-blue-500 hover:text-blue-400 flex items-center gap-1 transition-colors"
+              >
+                {showBudgetEditor ? "Schliessen" : "Tagesbudgets bearbeiten"}
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${showBudgetEditor ? "rotate-180" : ""}`}
+                />
+              </button>
             </div>
+
+            {/* Standard-Tagesbudget */}
+            <div className="flex items-center gap-3">
+              <label className="text-sm text-content-secondary whitespace-nowrap">
+                Standard-Tagesbudget:
+              </label>
+              <div className="flex items-center gap-1">
+                <input
+                  type="number"
+                  value={defaultBudget}
+                  onChange={(e) => setDefaultBudget(e.target.value)}
+                  onBlur={() => {
+                    if (showCustom) fetchData("", customFrom, customTo);
+                    else fetchData(selectedDays);
+                  }}
+                  className="w-24 px-3 py-2 bg-surface border border-edge rounded-lg text-sm text-content focus:outline-none focus:border-blue-500"
+                  min="0"
+                  step="50"
+                />
+                <span className="text-sm text-content-muted">€ / Tag</span>
+              </div>
+              <span className="text-xs text-content-muted">
+                (wird fuer Tage ohne eigenes Budget verwendet)
+              </span>
+            </div>
+
+            {/* Per-Day Budget Editor */}
+            {showBudgetEditor && (
+              <div className="border border-edge rounded-xl overflow-hidden">
+                <div className="max-h-72 overflow-y-auto">
+                  <table className="w-full text-sm">
+                    <thead className="sticky top-0 bg-surface-raised z-10">
+                      <tr className="text-content-secondary text-xs uppercase tracking-wider">
+                        <th className="text-left py-2 px-3">Datum</th>
+                        <th className="text-left py-2 px-3">Tag</th>
+                        <th className="text-right py-2 px-3">Budget (€)</th>
+                        <th className="w-8 py-2 px-2"></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rangeDates.map((date) => {
+                        const hasOverride = date in dailyBudgets;
+                        const displayValue = hasOverride
+                          ? dailyBudgets[date]
+                          : defaultBudget;
+                        const dt = new Date(
+                          Number(date.slice(0, 4)),
+                          Number(date.slice(5, 7)) - 1,
+                          Number(date.slice(8, 10))
+                        );
+                        const weekday = dt.toLocaleDateString("de-DE", {
+                          weekday: "short",
+                        });
+                        const formatted = dt.toLocaleDateString("de-DE", {
+                          day: "2-digit",
+                          month: "2-digit",
+                          year: "numeric",
+                        });
+                        return (
+                          <tr
+                            key={date}
+                            className={`border-t border-edge/50 ${hasOverride ? "bg-blue-500/5" : ""}`}
+                          >
+                            <td className="py-1.5 px-3 font-mono text-xs">
+                              {formatted}
+                            </td>
+                            <td className="py-1.5 px-3 text-content-secondary text-xs">
+                              {weekday}
+                            </td>
+                            <td className="py-1.5 px-3 text-right">
+                              <input
+                                type="number"
+                                value={displayValue}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setDailyBudgets((prev) => {
+                                    const next = { ...prev };
+                                    if (val === "") {
+                                      delete next[date];
+                                    } else {
+                                      next[date] = val;
+                                    }
+                                    return next;
+                                  });
+                                }}
+                                onBlur={() => {
+                                  if (showCustom)
+                                    fetchData("", customFrom, customTo);
+                                  else fetchData(selectedDays);
+                                }}
+                                className={`w-20 px-2 py-1 border rounded text-sm text-content text-right focus:outline-none focus:border-blue-500 ${
+                                  hasOverride
+                                    ? "bg-blue-500/10 border-blue-500/30"
+                                    : "bg-transparent border-edge"
+                                }`}
+                                min="0"
+                                step="50"
+                              />
+                            </td>
+                            <td className="py-1.5 px-2 text-center">
+                              {hasOverride && (
+                                <button
+                                  onClick={() => {
+                                    setDailyBudgets((prev) => {
+                                      const next = { ...prev };
+                                      delete next[date];
+                                      return next;
+                                    });
+                                    setTimeout(() => {
+                                      if (showCustom)
+                                        fetchData("", customFrom, customTo);
+                                      else fetchData(selectedDays);
+                                    }, 50);
+                                  }}
+                                  className="text-content-muted hover:text-red-500 transition-colors text-base leading-none"
+                                  title="Auf Standard zuruecksetzen"
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {Object.keys(dailyBudgets).length > 0 && (
+                  <div className="border-t border-edge px-3 py-2 bg-surface-raised flex items-center justify-between">
+                    <span className="text-xs text-content-muted">
+                      {
+                        Object.keys(dailyBudgets).filter((d) =>
+                          rangeDates.includes(d)
+                        ).length
+                      }{" "}
+                      Tage mit eigenem Budget
+                    </span>
+                    <button
+                      onClick={() => {
+                        setDailyBudgets({});
+                        setTimeout(() => {
+                          if (showCustom)
+                            fetchData("", customFrom, customTo);
+                          else fetchData(selectedDays);
+                        }, 50);
+                      }}
+                      className="text-xs text-red-500 hover:text-red-400 transition-colors"
+                    >
+                      Alle zuruecksetzen
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

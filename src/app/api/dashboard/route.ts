@@ -30,8 +30,13 @@ export async function GET(req: NextRequest) {
     range = buildRange(Number(days) || 30);
   }
 
-  
-  const dailyBudget = Number(req.nextUrl.searchParams.get("dailyBudget")) || 750;
+
+  const defaultBudget = Number(req.nextUrl.searchParams.get("defaultBudget")) || 750;
+  const dailyBudgetsParam = req.nextUrl.searchParams.get("dailyBudgets");
+  let perDayBudgets: Record<string, number> = {};
+  try {
+    if (dailyBudgetsParam) perDayBudgets = JSON.parse(dailyBudgetsParam);
+  } catch {}
 
   /* ── Daten parallel laden ─────────────────────────── */
   const [typeform, calendly, upcoming, metaAds, metaSpend] =
@@ -105,9 +110,31 @@ export async function GET(req: NextRequest) {
   const rangeDays =
     Math.ceil((untilDate.getTime() - sinceDate.getTime()) / msPerDay) || 1;
 
-  // Falls kein Meta: geschätzter Spend aus DEFAULT_DAILY_BUDGET
-  const estimatedSpend =
-    totalSpend > 0 ? totalSpend : dailyBudget * rangeDays;
+  // Falls kein Meta: geschätzter Spend aus per-day Budgets oder Default
+  let estimatedSpend = totalSpend;
+  if (totalSpend === 0) {
+    estimatedSpend = 0;
+    const cur = new Date(range.since + "T00:00:00");
+    const end = new Date(range.until + "T00:00:00");
+    while (cur <= end) {
+      const dateStr = cur.toISOString().slice(0, 10);
+      const dayBudget =
+        perDayBudgets[dateStr] !== undefined
+          ? perDayBudgets[dateStr]
+          : defaultBudget;
+      estimatedSpend += dayBudget;
+      // Budget auch in dailyMap eintragen fuer Chart
+      const entry = dailyMap.get(dateStr) ?? {
+        responses: 0,
+        qualified: 0,
+        calls: 0,
+        spend: 0,
+      };
+      entry.spend = dayBudget;
+      dailyMap.set(dateStr, entry);
+      cur.setDate(cur.getDate() + 1);
+    }
+  }
 
   // Abgeleitete Metriken
   const costPerResponse =
