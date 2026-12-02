@@ -92,6 +92,7 @@ interface DashboardData {
   daily: DailyRow[];
   funnel: FunnelStep[];
   upcoming: { groups: UpcomingGroup[]; total: number; error: string | null };
+  adPerformance: { adSetId: string; responses: number; qualified: number; calls: number }[];
   metaAds: { rows: MetaAdRow[]; error: string | null };
   errors: Record<string, string | null>;
 }
@@ -1179,6 +1180,77 @@ export default function Dashboard() {
             )}
           </div>
         </div>
+
+        {/* Ad-Set Performance */}
+        {data.adPerformance && data.adPerformance.length > 0 && (
+          <div className="bg-surface-card border border-edge rounded-2xl p-5">
+            <h2 className="text-sm font-medium text-content-secondary mb-4 flex items-center gap-2">
+              <BarChart3 className="w-4 h-4" />
+              Ad-Set Performance
+            </h2>
+            <div className="overflow-x-auto max-h-80 overflow-y-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-content-secondary text-xs uppercase tracking-wider border-b border-edge">
+                    <th className="text-left pb-2 pr-3">Ad-Set ID</th>
+                    <th className="text-right pb-2 px-2">Responses</th>
+                    <th className="text-right pb-2 px-2">Qualifiziert</th>
+                    <th className="text-right pb-2 px-2">Calls</th>
+                    <th className="text-right pb-2 pl-2">Call-Rate</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.adPerformance
+                    .filter((a) => a.adSetId !== "unbekannt")
+                    .map((ad) => (
+                    <tr
+                      key={ad.adSetId}
+                      className="border-b border-edge/50 hover:bg-surface-raised/30"
+                    >
+                      <td className="py-2 pr-3 font-mono text-xs">
+                        {ad.adSetId}
+                      </td>
+                      <td className="text-right px-2 font-mono text-xs">
+                        {fmt(ad.responses)}
+                      </td>
+                      <td className="text-right px-2 font-mono text-xs">
+                        {fmt(ad.qualified)}
+                      </td>
+                      <td className="text-right px-2 font-mono text-xs">
+                        {fmt(ad.calls)}
+                      </td>
+                      <td className="text-right pl-2 font-mono text-xs">
+                        {ad.responses > 0
+                          ? fmtPct((ad.calls / ad.responses) * 100)
+                          : "–"}
+                      </td>
+                    </tr>
+                  ))}
+                  {data.adPerformance.some((a) => a.adSetId === "unbekannt") && (
+                    <tr className="border-b border-edge/50 text-content-muted">
+                      <td className="py-2 pr-3 text-xs italic">
+                        Ohne UTM-Zuordnung
+                      </td>
+                      {(() => {
+                        const u = data.adPerformance.find((a) => a.adSetId === "unbekannt");
+                        return u ? (
+                          <>
+                            <td className="text-right px-2 font-mono text-xs">{fmt(u.responses)}</td>
+                            <td className="text-right px-2 font-mono text-xs">{fmt(u.qualified)}</td>
+                            <td className="text-right px-2 font-mono text-xs">{fmt(u.calls)}</td>
+                            <td className="text-right pl-2 font-mono text-xs">
+                              {u.responses > 0 ? fmtPct((u.calls / u.responses) * 100) : "\u2013"}
+                            </td>
+                          </>
+                        ) : null;
+                      })()}
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
         {/* Spend Chart (wenn Meta verbunden) */}
         {daily.some((d) => d.spend > 0) && (

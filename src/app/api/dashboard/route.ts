@@ -146,6 +146,31 @@ export async function GET(req: NextRequest) {
   const callRate =
     totalResponses > 0 ? (totalCalls / totalResponses) * 100 : 0;
 
+  /* ── Ad Performance (nach Ad-Set gruppiert) ─────── */
+  const adSetMap = new Map<
+    string,
+    { responses: number; qualified: number; calls: number }
+  >();
+
+  for (const r of typeform.rows) {
+    const key = r.utmContent || "unbekannt";
+    const entry = adSetMap.get(key) ?? { responses: 0, qualified: 0, calls: 0 };
+    entry.responses++;
+    if (r.qualified) entry.qualified++;
+    adSetMap.set(key, entry);
+  }
+
+  for (const r of calendly.rows) {
+    const key = r.utmContent || "unbekannt";
+    const entry = adSetMap.get(key) ?? { responses: 0, qualified: 0, calls: 0 };
+    entry.calls++;
+    adSetMap.set(key, entry);
+  }
+
+  const adPerformance = [...adSetMap.entries()]
+    .map(([adSetId, data]) => ({ adSetId, ...data }))
+    .sort((a, b) => b.responses - a.responses);
+
   /* ── Response ─────────────────────────────────────── */
   return NextResponse.json({
     range,
@@ -176,6 +201,7 @@ export async function GET(req: NextRequest) {
       total: upcoming.total,
       error: upcoming.error,
     },
+    adPerformance,
     metaAds: {
       rows: metaAds.rows,
       error: metaAds.error,

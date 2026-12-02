@@ -25,6 +25,7 @@ interface TypeformResponse {
   submitted_at?: string;
   landed_at?: string;
   answers?: TypeformAnswer[];
+  hidden?: Record<string, string>;
 }
 
 export interface TypeformRow {
@@ -33,6 +34,9 @@ export interface TypeformRow {
   email: string;
   budget: string;
   qualified: boolean;
+  utmCampaign: string;
+  utmContent: string;
+  utmTerm: string;
 }
 
 function answerText(answer: TypeformAnswer | null | undefined): string {
@@ -127,12 +131,16 @@ export async function loadTypeform(
           ) ?? null
         : null;
       const budget = answerText(budgetAnswer);
+      const h = response.hidden ?? {};
       return {
         id: response.response_id ?? response.token ?? "",
         date: (response.submitted_at ?? response.landed_at ?? "").slice(0, 10),
         email: answerText(emailAnswer) || "",
         budget,
         qualified: isQualified(budget),
+        utmCampaign: h.utm_campaign ?? "",
+        utmContent: h.utm_content ?? "",
+        utmTerm: h.utm_term ?? "",
       };
     });
 

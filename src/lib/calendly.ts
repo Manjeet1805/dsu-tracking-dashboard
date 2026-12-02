@@ -3,6 +3,9 @@ const CALENDLY_BASE = "https://api.calendly.com";
 export interface CalendlyRow {
   date: string;
   name: string;
+  utmCampaign: string;
+  utmContent: string;
+  utmTerm: string;
 }
 
 export interface CalendlyGroup {
@@ -64,6 +67,7 @@ export async function loadCalendly(
     const base = `${CALENDLY_BASE}/scheduled_events?${params}`;
 
     const events: Array<{
+      uri?: string;
       status?: string;
       start_time?: string;
       created_at?: string;
@@ -77,16 +81,40 @@ export async function loadCalendly(
     }
 
     // Filtern nach Buchungsdatum (created_at) im gewuenschten Zeitraum
-    const rows: CalendlyRow[] = events
-      .filter((e) => {
-        if (e.status === "canceled") return false;
-        const createdDay = berlinDay(e.created_at ?? e.start_time ?? "");
-        return createdDay >= since && createdDay <= until;
+    const filtered = events.filter((e) => {
+      if (e.status === "canceled") return false;
+      const createdDay = berlinDay(e.created_at ?? e.start_time ?? "");
+      return createdDay >= since && createdDay <= until;
+    });
+
+    // UTM-Tracking aus Invitees laden
+    const rows: CalendlyRow[] = await Promise.all(
+      filtered.map(async (e) => {
+        let utmCampaign = "";
+        let utmContent = "";
+        let utmTerm = "";
+        try {
+          const eventUuid = e.uri?.split("/").pop();
+          if (eventUuid) {
+            const inv = await getJson(
+              `${CALENDLY_BASE}/scheduled_events/${eventUuid}/invitees?count=1`,
+              token
+            );
+            const tracking = inv.collection?.[0]?.tracking ?? {};
+            utmCampaign = tracking.utm_campaign ?? "";
+            utmContent = tracking.utm_content ?? "";
+            utmTerm = tracking.utm_term ?? "";
+          }
+        } catch {}
+        return {
+          date: berlinDay(e.created_at ?? e.start_time ?? ""),
+          name: e.name ?? "Call",
+          utmCampaign,
+          utmContent,
+          utmTerm,
+        };
       })
-      .map((e) => ({
-        date: berlinDay(e.created_at ?? e.start_time ?? ""),
-        name: e.name ?? "Call",
-      }));
+    );
 
     return { rows, error: null };
   } catch (error) {
