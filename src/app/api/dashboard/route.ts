@@ -146,29 +146,83 @@ export async function GET(req: NextRequest) {
   const callRate =
     totalResponses > 0 ? (totalCalls / totalResponses) * 100 : 0;
 
-  /* ── Ad Performance (nach Ad-Set gruppiert) ─────── */
-  const adSetMap = new Map<
-    string,
-    { responses: number; qualified: number; calls: number }
-  >();
+  /* ── Ad Performance Baum (Kampagne > Ad-Set > Ad) ── */
+
+  // Namen-Lookup aus Meta-Daten aufbauen
+  const nameMap: Record<string, string> = {};
+  for (const ad of metaAds.rows) {
+    if (ad.campaign_id) nameMap[ad.campaign_id] = ad.campaign_name;
+    if (ad.adset_id) nameMap[ad.adset_id] = ad.adset_name;
+    if (ad.ad_id) nameMap[ad.ad_id] = ad.ad_name;
+  }
+
+  // Baum aufbauen: Campaign > AdSet > Ad
+  type Stats = { responses: number; qualified: number; calls: number };
+  const tree = new Map<string, Map<string, Map<string, Stats>>>();
+
+  function addToTree(
+    campaignId: string,
+    adSetId: string,
+    adId: string,
+    type: "response" | "qualified" | "call"
+  ) {
+    if (!tree.has(campaignId)) tree.set(campaignId, new Map());
+    const campaign = tree.get(campaignId)!;
+    if (!campaign.has(adSetId)) campaign.set(adSetId, new Map());
+    const adSet = campaign.get(adSetId)!;
+    if (!adSet.has(adId)) adSet.set(adId, { responses: 0, qualified: 0, calls: 0 });
+    const ad = adSet.get(adId)!;
+    if (type === "response") ad.responses++;
+    if (type === "qualified") ad.qualified++;
+    if (type === "call") ad.calls++;
+  }
 
   for (const r of typeform.rows) {
-    const key = r.utmContent || "unbekannt";
-    const entry = adSetMap.get(key) ?? { responses: 0, qualified: 0, calls: 0 };
-    entry.responses++;
-    if (r.qualified) entry.qualified++;
-    adSetMap.set(key, entry);
+    const cId = r.utmCampaign || "unbekannt";
+    const asId = r.utmContent || "unbekannt";
+    const aId = r.utmTerm || "unbekannt";
+    addToTree(cId, asId, aId, "response");
+    if (r.qualified) addToTree(cId, asId, aId, "qualified");
   }
 
   for (const r of calendly.rows) {
-    const key = r.utmContent || "unbekannt";
-    const entry = adSetMap.get(key) ?? { responses: 0, qualified: 0, calls: 0 };
-    entry.calls++;
-    adSetMap.set(key, entry);
+    const cId = r.utmCampaign || "unbekannt";
+    const asId = r.utmContent || "unbekannt";
+    const aId = r.utmTerm || "unbekannt";
+    addToTree(cId, asId, aId, "call");
   }
 
-  const adPerformance = [...adSetMap.entries()]
-    .map(([adSetId, data]) => ({ adSetId, ...data }))
+  // Baum in JSON serialisieren
+  const adPerformance = [...tree.entries()]
+    .map(([campaignId, adSets]) => {
+      const adSetArr = [...adSets.entries()].map(([adSetId, ads]) => {
+        const adArr = [...ads.entries()]
+          .map(([adId, stats]) => ({
+            id: adId,
+            name: nameMap[adId] || "",
+            ...stats,
+          }))
+          .sort((a, b) => b.responses - a.responses);
+        const totals = adArr.reduce(
+          (acc, a) => ({
+            responses: acc.responses + a.responses,
+            qualified: acc.qualified + a.qualified,
+            calls: acc.calls + a.calls,
+          }),
+          { responses: 0, qualified: 0, calls: 0 }
+        );
+        return { id: adSetId, name: nameMap[adSetId] || "", ...totals, ads: adArr };
+      }).sort((a, b) => b.responses - a.responses);
+      const totals = adSetArr.reduce(
+        (acc, a) => ({
+          responses: acc.responses + a.responses,
+          qualified: acc.qualified + a.qualified,
+          calls: acc.calls + a.calls,
+        }),
+        { responses: 0, qualified: 0, calls: 0 }
+      );
+      return { id: campaignId, name: nameMap[campaignId] || "", ...totals, adSets: adSetArr };
+    })
     .sort((a, b) => b.responses - a.responses);
 
   /* ── Response ─────────────────────────────────────── */

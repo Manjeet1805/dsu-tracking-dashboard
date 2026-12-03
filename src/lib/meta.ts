@@ -3,7 +3,10 @@ const META_BASE = "https://graph.facebook.com/v21.0";
 export interface MetaAdRow {
   ad_id: string;
   ad_name: string;
+  campaign_id: string;
   campaign_name: string;
+  adset_id: string;
+  adset_name: string;
   spend: number;
   impressions: number;
   clicks: number;
@@ -73,7 +76,7 @@ export async function loadMetaAds(
     const act = accountId.startsWith("act_") ? accountId : `act_${accountId}`;
     const params = new URLSearchParams({
       fields:
-        "ad_id,ad_name,campaign_name,spend,impressions,clicks,ctr,actions,cost_per_action_type",
+        "ad_id,ad_name,campaign_id,campaign_name,adset_id,adset_name,spend,impressions,clicks,ctr,actions,cost_per_action_type",
       time_range: JSON.stringify({ since, until }),
       level: "ad",
       limit: "500",
@@ -117,7 +120,10 @@ export async function loadMetaAds(
       return {
         ad_id: String(row.ad_id ?? ""),
         ad_name: String(row.ad_name ?? ""),
+        campaign_id: String(row.campaign_id ?? ""),
         campaign_name: String(row.campaign_name ?? ""),
+        adset_id: String(row.adset_id ?? ""),
+        adset_name: String(row.adset_name ?? ""),
         spend,
         impressions,
         clicks,
