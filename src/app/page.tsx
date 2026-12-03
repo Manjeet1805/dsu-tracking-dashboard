@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   BarChart3,
   Users,
@@ -19,6 +19,7 @@ import {
   EyeOff,
   LogOut,
   ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import {
   AreaChart,
@@ -92,7 +93,13 @@ interface DashboardData {
   daily: DailyRow[];
   funnel: FunnelStep[];
   upcoming: { groups: UpcomingGroup[]; total: number; error: string | null };
-  adPerformance: { adSetId: string; responses: number; qualified: number; calls: number }[];
+  adPerformance: {
+    id: string; name: string; responses: number; qualified: number; calls: number;
+    adSets: {
+      id: string; name: string; responses: number; qualified: number; calls: number;
+      ads: { id: string; name: string; responses: number; qualified: number; calls: number }[];
+    }[];
+  }[];
   metaAds: { rows: MetaAdRow[]; error: string | null };
   errors: Record<string, string | null>;
 }
@@ -1181,75 +1188,9 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Ad-Set Performance */}
+        {/* Ad Performance Baum */}
         {data.adPerformance && data.adPerformance.length > 0 && (
-          <div className="bg-surface-card border border-edge rounded-2xl p-5">
-            <h2 className="text-sm font-medium text-content-secondary mb-4 flex items-center gap-2">
-              <BarChart3 className="w-4 h-4" />
-              Ad-Set Performance
-            </h2>
-            <div className="overflow-x-auto max-h-80 overflow-y-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-content-secondary text-xs uppercase tracking-wider border-b border-edge">
-                    <th className="text-left pb-2 pr-3">Ad-Set ID</th>
-                    <th className="text-right pb-2 px-2">Responses</th>
-                    <th className="text-right pb-2 px-2">Qualifiziert</th>
-                    <th className="text-right pb-2 px-2">Calls</th>
-                    <th className="text-right pb-2 pl-2">Call-Rate</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.adPerformance
-                    .filter((a) => a.adSetId !== "unbekannt")
-                    .map((ad) => (
-                    <tr
-                      key={ad.adSetId}
-                      className="border-b border-edge/50 hover:bg-surface-raised/30"
-                    >
-                      <td className="py-2 pr-3 font-mono text-xs">
-                        {ad.adSetId}
-                      </td>
-                      <td className="text-right px-2 font-mono text-xs">
-                        {fmt(ad.responses)}
-                      </td>
-                      <td className="text-right px-2 font-mono text-xs">
-                        {fmt(ad.qualified)}
-                      </td>
-                      <td className="text-right px-2 font-mono text-xs">
-                        {fmt(ad.calls)}
-                      </td>
-                      <td className="text-right pl-2 font-mono text-xs">
-                        {ad.responses > 0
-                          ? fmtPct((ad.calls / ad.responses) * 100)
-                          : "–"}
-                      </td>
-                    </tr>
-                  ))}
-                  {data.adPerformance.some((a) => a.adSetId === "unbekannt") && (
-                    <tr className="border-b border-edge/50 text-content-muted">
-                      <td className="py-2 pr-3 text-xs italic">
-                        Ohne UTM-Zuordnung
-                      </td>
-                      {(() => {
-                        const u = data.adPerformance.find((a) => a.adSetId === "unbekannt");
-                        return u ? (
-                          <>
-                            <td className="text-right px-2 font-mono text-xs">{fmt(u.responses)}</td>
-                            <td className="text-right px-2 font-mono text-xs">{fmt(u.qualified)}</td>
-                            <td className="text-right px-2 font-mono text-xs">{fmt(u.calls)}</td>
-                            <td className="text-right pl-2 font-mono text-xs">
-                              {u.responses > 0 ? fmtPct((u.calls / u.responses) * 100) : "\u2013"}
-                            </td>
-                          </>
-                        ) : null;
-                      })()}
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <AdPerformanceTree data={data.adPerformance} />
         )}
 
         {/* Spend Chart (wenn Meta verbunden) */}
@@ -1300,6 +1241,136 @@ export default function Dashboard() {
           {data.range.since} bis {data.range.until}
         </footer>
       </main>
+    </div>
+  );
+}
+
+
+/* ── Ad Performance Tree ────────────────────────────── */
+
+type AdNode = { id: string; name: string; responses: number; qualified: number; calls: number };
+type AdSetNode = AdNode & { ads: AdNode[] };
+type CampaignNode = AdNode & { adSets: AdSetNode[] };
+
+function AdPerformanceTree({ data }: { data: CampaignNode[] }) {
+  const [expandedCampaigns, setExpandedCampaigns] = useState<Set<string>>(new Set());
+  const [expandedAdSets, setExpandedAdSets] = useState<Set<string>>(new Set());
+
+  const toggleCampaign = (id: string) => {
+    setExpandedCampaigns((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAdSet = (campaignId: string, adSetId: string) => {
+    const key = `${campaignId}::${adSetId}`;
+    setExpandedAdSets((prev) => {
+      const next = new Set(prev);
+      next.has(key) ? next.delete(key) : next.add(key);
+      return next;
+    });
+  };
+
+  const callRate = (calls: number, responses: number) =>
+    responses > 0 ? `${((calls / responses) * 100).toFixed(1)} %` : "–";
+
+  const displayName = (id: string, name: string) =>
+    id === "unbekannt" ? "Ohne UTM-Zuordnung" : name || id;
+
+  return (
+    <div className="bg-surface-card border border-edge rounded-2xl p-5">
+      <h2 className="text-sm font-medium text-content-secondary mb-4 flex items-center gap-2">
+        <BarChart3 className="w-4 h-4" /> Ad-Set Performance
+      </h2>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-xs text-content-muted border-b border-edge">
+              <th className="text-left pb-2 pr-2 font-medium">Name</th>
+              <th className="text-right pb-2 px-2 font-medium w-24">Responses</th>
+              <th className="text-right pb-2 px-2 font-medium w-24">Qualifiziert</th>
+              <th className="text-right pb-2 px-2 font-medium w-20">Calls</th>
+              <th className="text-right pb-2 pl-2 font-medium w-24">Call-Rate</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((campaign) => {
+              const cExpanded = expandedCampaigns.has(campaign.id);
+              return (
+                <React.Fragment key={campaign.id}>
+                  {/* Campaign Row */}
+                  <tr
+                    className="border-b border-edge/50 hover:bg-surface-card/80 cursor-pointer"
+                    onClick={() => toggleCampaign(campaign.id)}
+                  >
+                    <td className="py-2 pr-2 font-semibold flex items-center gap-1">
+                      {cExpanded ? (
+                        <ChevronDown className="w-4 h-4 text-content-muted flex-shrink-0" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4 text-content-muted flex-shrink-0" />
+                      )}
+                      <span className="truncate">{displayName(campaign.id, campaign.name)}</span>
+                    </td>
+                    <td className="text-right px-2 font-mono font-semibold">{campaign.responses}</td>
+                    <td className="text-right px-2 font-mono font-semibold">{campaign.qualified}</td>
+                    <td className="text-right px-2 font-mono font-semibold">{campaign.calls}</td>
+                    <td className="text-right pl-2 font-mono font-semibold">{callRate(campaign.calls, campaign.responses)}</td>
+                  </tr>
+
+                  {/* Ad Sets */}
+                  {cExpanded &&
+                    campaign.adSets.map((adSet) => {
+                      const asKey = `${campaign.id}::${adSet.id}`;
+                      const asExpanded = expandedAdSets.has(asKey);
+                      return (
+                        <React.Fragment key={asKey}>
+                          <tr
+                            className="border-b border-edge/30 hover:bg-surface-card/80 cursor-pointer"
+                            onClick={() => toggleAdSet(campaign.id, adSet.id)}
+                          >
+                            <td className="py-1.5 pr-2 flex items-center gap-1 pl-6">
+                              {asExpanded ? (
+                                <ChevronDown className="w-3.5 h-3.5 text-content-muted flex-shrink-0" />
+                              ) : (
+                                <ChevronRight className="w-3.5 h-3.5 text-content-muted flex-shrink-0" />
+                              )}
+                              <span className="truncate text-content-secondary">
+                                {displayName(adSet.id, adSet.name)}
+                              </span>
+                            </td>
+                            <td className="text-right px-2 font-mono text-content-secondary">{adSet.responses}</td>
+                            <td className="text-right px-2 font-mono text-content-secondary">{adSet.qualified}</td>
+                            <td className="text-right px-2 font-mono text-content-secondary">{adSet.calls}</td>
+                            <td className="text-right pl-2 font-mono text-content-secondary">{callRate(adSet.calls, adSet.responses)}</td>
+                          </tr>
+
+                          {/* Ads */}
+                          {asExpanded &&
+                            adSet.ads.map((ad) => (
+                              <tr
+                                key={`${asKey}::${ad.id}`}
+                                className="border-b border-edge/20 hover:bg-surface-card/80"
+                              >
+                                <td className="py-1 pr-2 pl-12 truncate text-content-muted text-xs">
+                                  {displayName(ad.id, ad.name)}
+                                </td>
+                                <td className="text-right px-2 font-mono text-xs text-content-muted">{ad.responses}</td>
+                                <td className="text-right px-2 font-mono text-xs text-content-muted">{ad.qualified}</td>
+                                <td className="text-right px-2 font-mono text-xs text-content-muted">{ad.calls}</td>
+                                <td className="text-right pl-2 font-mono text-xs text-content-muted">{callRate(ad.calls, ad.responses)}</td>
+                              </tr>
+                            ))}
+                        </React.Fragment>
+                      );
+                    })}
+                </React.Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
