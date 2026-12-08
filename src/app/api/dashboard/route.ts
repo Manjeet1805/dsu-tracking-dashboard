@@ -156,6 +156,13 @@ export async function GET(req: NextRequest) {
     if (ad.ad_id) nameMap[ad.ad_id] = ad.ad_name;
   }
 
+  // Namen aus Typeform Hidden Fields ergaenzen
+  for (const r of typeform.rows) {
+    if (r.utmCampaign && r.campaignName) nameMap[r.utmCampaign] = r.campaignName;
+    if (r.utmContent && r.adsetName) nameMap[r.utmContent] = r.adsetName;
+    if (r.utmTerm && r.adName) nameMap[r.utmTerm] = r.adName;
+  }
+
   // Baum aufbauen: Campaign > AdSet > Ad
   type Stats = { responses: number; qualified: number; calls: number };
   const tree = new Map<string, Map<string, Map<string, Stats>>>();

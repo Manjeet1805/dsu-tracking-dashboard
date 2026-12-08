@@ -37,6 +37,9 @@ export interface TypeformRow {
   utmCampaign: string;
   utmContent: string;
   utmTerm: string;
+  campaignName: string;
+  adsetName: string;
+  adName: string;
 }
 
 function answerText(answer: TypeformAnswer | null | undefined): string {
@@ -141,6 +144,9 @@ export async function loadTypeform(
         utmCampaign: h.utm_campaign ?? "",
         utmContent: h.utm_content ?? "",
         utmTerm: h.utm_term ?? "",
+        campaignName: h.campaign_name ?? "",
+        adsetName: h.adset_name ?? "",
+        adName: h.ad_name ?? "",
       };
     });
 
