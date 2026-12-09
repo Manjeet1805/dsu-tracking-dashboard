@@ -36,13 +36,33 @@ function berlinTime(iso: string): string {
   }).format(new Date(iso));
 }
 
-async function getUserUri(token: string): Promise<string | null> {
-  try {
-    const me = await getJson(`${CALENDLY_BASE}/users/me`, token);
-    return me.resource?.uri ?? null;
-  } catch {
-    return null;
+let cachedUserUri: string | null = null;
+
+async function getUserUri(token: string): Promise<string> {
+  if (cachedUserUri) return cachedUserUri;
+
+  const res = await fetch(`${CALENDLY_BASE}/users/me`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+  if (res.status === 429) {
+    // Rate Limit — einmal retry nach 2s
+    await new Promise((r) => setTimeout(r, 2000));
+    const retry = await fetch(`${CALENDLY_BASE}/users/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!retry.ok) throw new Error(`Calendly Rate Limit (retry fehlgeschlagen: ${retry.status})`);
+    const data = await retry.json();
+    cachedUserUri = data.resource?.uri ?? null;
+    if (!cachedUserUri) throw new Error("Calendly User URI nicht in Antwort");
+    return cachedUserUri;
   }
+
+  if (!res.ok) throw new Error(`Calendly API ${res.status}`);
+  const me = await res.json();
+  cachedUserUri = me.resource?.uri ?? null;
+  if (!cachedUserUri) throw new Error("Calendly User URI nicht in Antwort");
+  return cachedUserUri;
 }
 
 export async function loadCalendly(
@@ -54,7 +74,6 @@ export async function loadCalendly(
 
   try {
     const userUri = await getUserUri(token);
-    if (!userUri) return { rows: [], error: "Calendly User nicht gefunden" };
 
     // Lade Events mit breitem Zeitfenster (Calls koennen weit in der Zukunft liegen)
     // Dann filtern wir nach created_at (Buchungsdatum), nicht start_time
@@ -135,8 +154,6 @@ export async function loadUpcomingCalendly(): Promise<{
 
   try {
     const userUri = await getUserUri(token);
-    if (!userUri)
-      return { groups: [], total: 0, error: "Calendly User nicht gefunden" };
 
     const params = new URLSearchParams({
       user: userUri,
