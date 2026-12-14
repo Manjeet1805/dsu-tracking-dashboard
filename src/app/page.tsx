@@ -20,7 +20,16 @@ import {
   LogOut,
   ChevronDown,
   ChevronRight,
+  ClipboardPaste,
+  DollarSign,
+  Target,
+  Trash2,
 } from "lucide-react";
+import {
+  parseSalesReport,
+  aggregateSalesReports,
+  type SalesReport,
+} from "@/lib/sales-parser";
 import {
   AreaChart,
   Area,
@@ -317,6 +326,12 @@ export default function Dashboard() {
   const [defaultBudget, setDefaultBudget] = useState("750");
   const [dailyBudgets, setDailyBudgets] = useState<Record<string, string>>({});
   const [showBudgetEditor, setShowBudgetEditor] = useState(false);
+  const [activeTab, setActiveTab] = useState<"dashboard" | "sales">("dashboard");
+  const [salesReports, setSalesReports] = useState<SalesReport[]>([]);
+  const [salesInput, setSalesInput] = useState("");
+  const [salesPreview, setSalesPreview] = useState<SalesReport | null>(null);
+  const [salesError, setSalesError] = useState<string | null>(null);
+  const [salesSuccess, setSalesSuccess] = useState<string | null>(null);
 
   /* ── Theme & Budget aus localStorage laden ────── */
   useEffect(() => {
@@ -329,6 +344,10 @@ export default function Dashboard() {
       if (savedDefault) setDefaultBudget(savedDefault);
       const savedDaily = localStorage.getItem("dsu-daily-budgets");
       if (savedDaily) setDailyBudgets(JSON.parse(savedDaily));
+    } catch {}
+    try {
+      const savedSales = localStorage.getItem("dsu-sales-reports");
+      if (savedSales) setSalesReports(JSON.parse(savedSales));
     } catch {}
   }, []);
 
@@ -350,6 +369,12 @@ export default function Dashboard() {
       localStorage.setItem("dsu-daily-budgets", JSON.stringify(dailyBudgets));
     } catch {}
   }, [dailyBudgets]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("dsu-sales-reports", JSON.stringify(salesReports));
+    } catch {}
+  }, [salesReports]);
 
   const toggleTheme = () =>
     setTheme((t) => (t === "dark" ? "light" : "dark"));
@@ -434,6 +459,38 @@ export default function Dashboard() {
     );
     return () => clearInterval(id);
   }, [authed, selectedDays, showCustom, customFrom, customTo, fetchData]);
+
+  /* ── Sales Report Handlers ──────────────────────── */
+  const handleParseSales = () => {
+    setSalesError(null);
+    setSalesSuccess(null);
+    const parsed = parseSalesReport(salesInput);
+    if (!parsed) {
+      setSalesError("Report konnte nicht geparst werden. Bitte Format pruefen.");
+      setSalesPreview(null);
+      return;
+    }
+    setSalesPreview(parsed);
+  };
+
+  const handleSaveSales = () => {
+    if (!salesPreview) return;
+    setSalesReports((prev) => {
+      // Replace if same date already exists
+      const filtered = prev.filter((r) => r.date !== salesPreview.date);
+      return [...filtered, salesPreview].sort((a, b) =>
+        b.date.localeCompare(a.date)
+      );
+    });
+    setSalesInput("");
+    setSalesPreview(null);
+    setSalesSuccess(`Report fuer ${salesPreview.date} gespeichert!`);
+    setTimeout(() => setSalesSuccess(null), 3000);
+  };
+
+  const handleDeleteSalesReport = (date: string) => {
+    setSalesReports((prev) => prev.filter((r) => r.date !== date));
+  };
 
   /* ── Chart Colors (theme-aware) ──────────────────── */
   const chart = {
@@ -553,6 +610,17 @@ export default function Dashboard() {
   const { kpi, daily, funnel, upcoming, metaAds, errors } = data;
   const hasErrors = Object.values(errors).some(Boolean);
 
+  // Sales data for current range
+  const salesInRange = salesReports.filter(
+    (r) => r.date >= data.range.since && r.date <= data.range.until
+  );
+  const salesAgg = aggregateSalesReports(salesInRange);
+  const totalCloses = salesAgg.totalCloses;
+  const costPerClose =
+    totalCloses > 0 ? kpi.totalSpend / totalCloses : 0;
+  const roas =
+    kpi.totalSpend > 0 ? salesAgg.totalRevenue / kpi.totalSpend : 0;
+
   return (
     <div className="min-h-screen bg-surface text-content">
       {/* Header */}
@@ -597,6 +665,41 @@ export default function Dashboard() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {/* Tab Bar */}
+        <div className="flex gap-1 p-1 bg-surface-card border border-edge rounded-xl w-fit">
+          <button
+            onClick={() => setActiveTab("dashboard")}
+            className={`px-5 py-2 rounded-lg text-sm font-medium transition-all ${
+              activeTab === "dashboard"
+                ? "bg-blue-600 text-white shadow-sm"
+                : "text-content-secondary hover:text-content hover:bg-surface-raised"
+            }`}
+          >
+            Dashboard
+          </button>
+          <button
+            onClick={() => setActiveTab("sales")}
+            className={`px-5 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${
+              activeTab === "sales"
+                ? "bg-blue-600 text-white shadow-sm"
+                : "text-content-secondary hover:text-content hover:bg-surface-raised"
+            }`}
+          >
+            <ClipboardPaste className="w-4 h-4" />
+            Sales Reports
+            {salesReports.length > 0 && (
+              <span className={`text-xs px-1.5 py-0.5 rounded-full ${
+                activeTab === "sales"
+                  ? "bg-white/20"
+                  : "bg-blue-600/20 text-blue-500"
+              }`}>
+                {salesReports.length}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {activeTab === "dashboard" && (<>
         {/* Zeitfilter */}
         <div className="flex flex-wrap items-center gap-2">
           {RANGE_OPTIONS.map((opt) => (
@@ -887,6 +990,54 @@ export default function Dashboard() {
           />
         </div>
 
+        {/* Sales Metrics (wenn Sales-Daten vorhanden) */}
+        {salesAgg.reportCount > 0 && (
+          <div className="bg-surface-card border border-edge rounded-2xl p-5 space-y-4">
+            <h2 className="text-sm font-medium text-content-secondary flex items-center gap-2">
+              <DollarSign className="w-4 h-4" /> Sales Performance
+              <span className="text-xs text-content-muted ml-auto">
+                {salesAgg.reportCount} Report{salesAgg.reportCount > 1 ? "s" : ""} im Zeitraum
+              </span>
+            </h2>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="p-3 rounded-xl bg-surface-raised/50">
+                <p className="text-xs text-content-muted mb-1">Total Closes</p>
+                <p className="text-xl font-bold">{totalCloses}</p>
+                <p className="text-xs text-content-muted mt-1">
+                  {salesAgg.totalAttended} Attended · {fmtPct(salesAgg.avgCloseRate)} Close Rate
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-raised/50">
+                <p className="text-xs text-content-muted mb-1">Revenue</p>
+                <p className="text-xl font-bold text-green-500">
+                  ${salesAgg.totalRevenue.toLocaleString("en-US")}
+                </p>
+                <p className="text-xs text-content-muted mt-1">
+                  Show-up Rate: {fmtPct(salesAgg.avgShowUpRate)}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-raised/50">
+                <p className="text-xs text-content-muted mb-1">Cost / Close</p>
+                <p className="text-xl font-bold">
+                  {totalCloses > 0 ? fmtEur(costPerClose) : "–"}
+                </p>
+                <p className="text-xs text-content-muted mt-1">
+                  Ad Spend / Closes
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-raised/50">
+                <p className="text-xs text-content-muted mb-1">ROAS</p>
+                <p className={`text-xl font-bold ${roas >= 1 ? "text-green-500" : "text-red-500"}`}>
+                  {kpi.totalSpend > 0 ? `${roas.toFixed(2)}x` : "–"}
+                </p>
+                <p className="text-xs text-content-muted mt-1">
+                  Revenue / Ad Spend
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Chart + Funnel */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Performance Chart */}
@@ -1013,13 +1164,31 @@ export default function Dashboard() {
               Funnel
             </h2>
             <div className="space-y-3">
-              {funnel.map((step, i) => {
-                const maxVal = Math.max(...funnel.map((s) => s.value), 1);
+              {(() => {
+                const extendedFunnel = [...funnel];
+                if (salesAgg.reportCount > 0) {
+                  extendedFunnel.push(
+                    { label: "Attended Calls", value: salesAgg.totalAttended },
+                    { label: "Closes", value: salesAgg.totalCloses }
+                  );
+                }
+                return extendedFunnel;
+              })().map((step, i) => {
+                const extFunnel = [...funnel];
+                if (salesAgg.reportCount > 0) {
+                  extFunnel.push(
+                    { label: "Attended Calls", value: salesAgg.totalAttended },
+                    { label: "Closes", value: salesAgg.totalCloses }
+                  );
+                }
+                const maxVal = Math.max(...extFunnel.map((s) => s.value), 1);
                 const pct = (step.value / maxVal) * 100;
                 const colors = [
                   "bg-blue-500",
                   "bg-green-500",
                   "bg-purple-500",
+                  "bg-orange-500",
+                  "bg-red-500",
                 ];
                 return (
                   <div key={step.label}>
@@ -1234,6 +1403,168 @@ export default function Dashboard() {
             </ResponsiveContainer>
           </div>
         )}
+
+        </>)}
+
+        {/* ── Sales Tab ──────────────────────────────── */}
+        {activeTab === "sales" && (<>
+          {/* Sales Input */}
+          <div className="bg-surface-card border border-edge rounded-2xl p-5 space-y-4">
+            <h2 className="text-sm font-medium text-content-secondary flex items-center gap-2">
+              <ClipboardPaste className="w-4 h-4" /> Daily Sales Report einfuegen
+            </h2>
+            <textarea
+              value={salesInput}
+              onChange={(e) => {
+                setSalesInput(e.target.value);
+                setSalesError(null);
+                setSalesSuccess(null);
+                setSalesPreview(null);
+              }}
+              placeholder={"DAILY SALES REPORT | December 13, 2026\n\nCALL PERFORMANCE\nScheduled Calls: 16\nAttended Calls: 11\n..."}
+              rows={12}
+              className="w-full px-4 py-3 bg-surface border border-edge rounded-xl text-sm text-content font-mono placeholder-content-muted focus:outline-none focus:border-blue-500 resize-y"
+            />
+            <div className="flex items-center gap-3">
+              <button
+                onClick={handleParseSales}
+                disabled={!salesInput.trim()}
+                className="px-5 py-2.5 bg-blue-600 text-white rounded-xl text-sm font-medium hover:bg-blue-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Report parsen
+              </button>
+              {salesError && (
+                <p className="text-red-500 text-sm">{salesError}</p>
+              )}
+              {salesSuccess && (
+                <p className="text-green-500 text-sm">{salesSuccess}</p>
+              )}
+            </div>
+          </div>
+
+          {/* Parsed Preview */}
+          {salesPreview && (
+            <div className="bg-surface-card border border-green-500/30 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-medium text-green-500 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4" /> Geparster Report – {salesPreview.date}
+                </h2>
+                <button
+                  onClick={handleSaveSales}
+                  className="px-5 py-2 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors"
+                >
+                  Speichern
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+                <div className="p-3 bg-surface-raised/50 rounded-xl space-y-2">
+                  <p className="text-xs text-content-muted font-medium uppercase tracking-wider">Call Performance</p>
+                  <div className="space-y-1">
+                    <div className="flex justify-between"><span className="text-content-secondary">Scheduled</span><span className="font-mono">{salesPreview.callPerformance.scheduledCalls}</span></div>
+                    <div className="flex justify-between"><span className="text-content-secondary">Attended</span><span className="font-mono">{salesPreview.callPerformance.attendedCalls}</span></div>
+                    <div className="flex justify-between"><span className="text-content-secondary">No-Shows</span><span className="font-mono">{salesPreview.callPerformance.noShows}</span></div>
+                    <div className="flex justify-between"><span className="text-content-secondary">Canceled/Rescheduled</span><span className="font-mono">{salesPreview.callPerformance.canceledRescheduled}</span></div>
+                    <div className="flex justify-between"><span className="text-content-secondary">Show-up Rate</span><span className="font-mono">{salesPreview.callPerformance.showUpRate}%</span></div>
+                  </div>
+                </div>
+                <div className="p-3 bg-surface-raised/50 rounded-xl space-y-2">
+                  <p className="text-xs text-content-muted font-medium uppercase tracking-wider">Sales Performance</p>
+                  <div className="space-y-1">
+                    <div className="flex justify-between"><span className="text-content-secondary">Same-Day Closes</span><span className="font-mono">{salesPreview.salesPerformance.sameDayCloses}</span></div>
+                    <div className="flex justify-between"><span className="text-content-secondary">Follow-up Closes</span><span className="font-mono">{salesPreview.salesPerformance.followUpCloses}</span></div>
+                    <div className="flex justify-between"><span className="text-content-secondary">Close Rate</span><span className="font-mono">{salesPreview.salesPerformance.sameDayCloseRate}%</span></div>
+                  </div>
+                </div>
+                <div className="p-3 bg-surface-raised/50 rounded-xl space-y-2">
+                  <p className="text-xs text-content-muted font-medium uppercase tracking-wider">Revenue</p>
+                  <div className="space-y-1">
+                    <div className="flex justify-between"><span className="text-content-secondary">Total Revenue</span><span className="font-mono font-bold text-green-500">${salesPreview.totalRevenue.toLocaleString("en-US")}</span></div>
+                    <div className="flex justify-between"><span className="text-content-secondary">Platinum</span><span className="font-mono">{salesPreview.breakdown.platinum.count}x – ${salesPreview.breakdown.platinum.revenue.toLocaleString("en-US")}</span></div>
+                    <div className="flex justify-between"><span className="text-content-secondary">Gold (New)</span><span className="font-mono">{salesPreview.breakdown.goldNew.count}x – ${salesPreview.breakdown.goldNew.revenue.toLocaleString("en-US")}</span></div>
+                    <div className="flex justify-between"><span className="text-content-secondary">Gold (Upgrade)</span><span className="font-mono">{salesPreview.breakdown.goldUpgrade.count}x – ${salesPreview.breakdown.goldUpgrade.revenue.toLocaleString("en-US")}</span></div>
+                    <div className="flex justify-between"><span className="text-content-secondary">Renewals</span><span className="font-mono">{salesPreview.breakdown.renewals.count}x – ${salesPreview.breakdown.renewals.revenue.toLocaleString("en-US")}</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Saved Reports History */}
+          <div className="bg-surface-card border border-edge rounded-2xl p-5 space-y-4">
+            <h2 className="text-sm font-medium text-content-secondary flex items-center gap-2">
+              <Calendar className="w-4 h-4" /> Gespeicherte Reports
+              {salesReports.length > 0 && (
+                <span className="ml-auto text-xs text-content-muted">
+                  {salesReports.length} Report{salesReports.length > 1 ? "s" : ""}
+                </span>
+              )}
+            </h2>
+            {salesReports.length === 0 ? (
+              <p className="text-content-muted text-sm py-4 text-center">
+                Noch keine Sales Reports gespeichert. Fuege oben Logans Daily Report ein.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-xs text-content-muted border-b border-edge uppercase tracking-wider">
+                      <th className="text-left pb-2 pr-2">Datum</th>
+                      <th className="text-right pb-2 px-2">Scheduled</th>
+                      <th className="text-right pb-2 px-2">Attended</th>
+                      <th className="text-right pb-2 px-2">Show-up</th>
+                      <th className="text-right pb-2 px-2">Closes</th>
+                      <th className="text-right pb-2 px-2">Close Rate</th>
+                      <th className="text-right pb-2 px-2">Revenue</th>
+                      <th className="text-right pb-2 pl-2 w-10"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {salesReports.map((report) => {
+                      const closes = report.salesPerformance.sameDayCloses + report.salesPerformance.followUpCloses;
+                      const closeRate = report.callPerformance.attendedCalls > 0
+                        ? ((closes / report.callPerformance.attendedCalls) * 100).toFixed(1)
+                        : "0.0";
+                      return (
+                        <tr key={report.date} className="border-b border-edge/50 hover:bg-surface-raised/30">
+                          <td className="py-2 pr-2 font-medium">{report.date}</td>
+                          <td className="text-right px-2 font-mono">{report.callPerformance.scheduledCalls}</td>
+                          <td className="text-right px-2 font-mono">{report.callPerformance.attendedCalls}</td>
+                          <td className="text-right px-2 font-mono">{report.callPerformance.showUpRate}%</td>
+                          <td className="text-right px-2 font-mono font-semibold">{closes}</td>
+                          <td className="text-right px-2 font-mono">{closeRate}%</td>
+                          <td className="text-right px-2 font-mono font-semibold text-green-500">${report.totalRevenue.toLocaleString("en-US")}</td>
+                          <td className="text-right pl-2">
+                            <button
+                              onClick={() => handleDeleteSalesReport(report.date)}
+                              className="p-1 text-content-muted hover:text-red-500 transition-colors"
+                              title="Report loeschen"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  {salesReports.length > 1 && (
+                    <tfoot>
+                      <tr className="border-t border-edge font-semibold">
+                        <td className="py-2 pr-2">Gesamt</td>
+                        <td className="text-right px-2 font-mono">{salesAgg.totalScheduled}</td>
+                        <td className="text-right px-2 font-mono">{salesAgg.totalAttended}</td>
+                        <td className="text-right px-2 font-mono">{fmtPct(salesAgg.avgShowUpRate)}</td>
+                        <td className="text-right px-2 font-mono">{salesAgg.totalCloses}</td>
+                        <td className="text-right px-2 font-mono">{fmtPct(salesAgg.avgCloseRate)}</td>
+                        <td className="text-right px-2 font-mono text-green-500">${salesAgg.totalRevenue.toLocaleString("en-US")}</td>
+                        <td></td>
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            )}
+          </div>
+        </>)}
 
         {/* Footer */}
         <footer className="text-center text-xs text-content-dim py-4">
