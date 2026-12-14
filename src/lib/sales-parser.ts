@@ -31,7 +31,12 @@ export interface SalesReport {
 }
 
 function parseNumber(str: string): number {
-  const cleaned = str.replace(/[$,\s]/g, "");
+  // Remove currency symbols, whitespace
+  let cleaned = str.replace(/[$€\s]/g, "");
+  // Dot as thousands separator: "7.500" → "7500" (3 digits after dot)
+  cleaned = cleaned.replace(/\.(\d{3})(?!\d)/g, "$1");
+  // Comma as thousands separator: "4,000" → "4000"
+  cleaned = cleaned.replace(/,(\d{3})(?!\d)/g, "$1");
   return Number(cleaned) || 0;
 }
 
@@ -63,8 +68,10 @@ function parseDateFromHeader(dateStr: string): string {
 }
 
 function parseBreakdownLine(line: string): SalesBreakdownItem {
-  // "Platinum: 2x – $4,000" or "Platinum: 2x - $4,000"
-  const match = line.match(/:\s*(\d+)\s*x?\s*[–\-—]\s*\$?([\d,]+)/i);
+  // "Platinum: 2x – $4,000" or "Gold (Upgrade): 1x - 3500€" or "1x – 4.000€"
+  const match = line.match(
+    /:\s*(\d+)\s*x?\s*[–\-—]\s*[$€]?([\d.,]+)\s*€?/i
+  );
   if (match) {
     return { count: parseInt(match[1]), revenue: parseNumber(match[2]) };
   }
