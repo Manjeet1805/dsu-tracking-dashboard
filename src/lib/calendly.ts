@@ -22,7 +22,7 @@ async function getJson(url: string, token: string, retries = 3) {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (res.status === 429) {
-      const wait = 2000 * Math.pow(2, attempt);
+      const wait = 1500 * Math.pow(2, attempt);
       await delay(wait);
       continue;
     }
@@ -32,19 +32,18 @@ async function getJson(url: string, token: string, retries = 3) {
   throw new Error("Calendly API 429 (Rate Limit nach mehreren Versuchen)");
 }
 
-/** Fuehrt async-Funktionen in Batches aus (z.B. 5 gleichzeitig, dann kurze Pause) */
+/** Fuehrt async-Funktionen in Batches aus */
 async function batchProcess<T, R>(
   items: T[],
   fn: (item: T) => Promise<R>,
-  batchSize = 5,
-  delayMs = 500
+  batchSize = 10,
+  delayMs = 200
 ): Promise<R[]> {
   const results: R[] = [];
   for (let i = 0; i < items.length; i += batchSize) {
     const batch = items.slice(i, i + batchSize);
     const batchResults = await Promise.all(batch.map(fn));
     results.push(...batchResults);
-    // Pause nur zwischen Batches, nicht nach dem letzten
     if (i + batchSize < items.length) {
       await delay(delayMs);
     }
@@ -132,7 +131,7 @@ export async function loadCalendly(
       return createdDay >= since && createdDay <= until;
     });
 
-    // UTM-Tracking aus Invitees laden — in 5er-Batches mit 500ms Pause
+    // UTM-Tracking aus Invitees laden — 10er-Batches, 429-Retry in getJson
     const rows = await batchProcess(
       filtered,
       async (e) => {
@@ -160,8 +159,8 @@ export async function loadCalendly(
           utmTerm,
         };
       },
-      5,
-      500
+      10,
+      200
     );
 
     return { rows, error: null };
@@ -209,7 +208,7 @@ export async function loadUpcomingCalendly(): Promise<{
       url = payload.pagination?.next_page ?? null;
     }
 
-    // Invitees laden — in 5er-Batches mit 500ms Pause
+    // Invitees laden — 10er-Batches, 429-Retry in getJson
     const withInvitees = await batchProcess(
       events,
       async (event) => {
@@ -233,8 +232,8 @@ export async function loadUpcomingCalendly(): Promise<{
           email,
         };
       },
-      5,
-      500
+      10,
+      200
     );
 
     // Nach Datum gruppieren
