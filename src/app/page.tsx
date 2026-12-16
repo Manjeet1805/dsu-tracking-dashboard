@@ -349,6 +349,18 @@ export default function Dashboard() {
       const savedSales = localStorage.getItem("dsu-sales-reports");
       if (savedSales) setSalesReports(JSON.parse(savedSales));
     } catch {}
+    // Gespeichertes Passwort laden (temporaer, ein paar Stunden gueltig)
+    try {
+      const savedAuth = localStorage.getItem("dsu-auth");
+      if (savedAuth) {
+        const { pw, expires } = JSON.parse(savedAuth);
+        if (pw && expires && Date.now() < expires) {
+          setPassword(pw);
+        } else {
+          localStorage.removeItem("dsu-auth");
+        }
+      }
+    } catch {}
   }, []);
 
   useEffect(() => {
@@ -385,6 +397,7 @@ export default function Dashboard() {
     setData(null);
     setPassword("");
     setError(null);
+    try { localStorage.removeItem("dsu-auth"); } catch {}
   };
 
   /* ── Data Fetching ───────────────────────────────── */
@@ -413,12 +426,20 @@ export default function Dashboard() {
         if (res.status === 401) {
           setAuthed(false);
           setError("Falsches Passwort");
+          try { localStorage.removeItem("dsu-auth"); } catch {}
           return;
         }
         if (!res.ok) throw new Error(`API Fehler ${res.status}`);
         const json = await res.json();
         setData(json);
         setAuthed(true);
+        // Passwort fuer 8 Stunden speichern
+        try {
+          localStorage.setItem("dsu-auth", JSON.stringify({
+            pw: password,
+            expires: Date.now() + 8 * 60 * 60 * 1000,
+          }));
+        } catch {}
       } catch (err) {
         setError(err instanceof Error ? err.message : "Fehler beim Laden");
       } finally {
@@ -432,6 +453,22 @@ export default function Dashboard() {
     e.preventDefault();
     fetchData(selectedDays);
   };
+
+  // Auto-Login wenn gespeichertes Passwort vorhanden
+  const autoLoginDone = useRef(false);
+  useEffect(() => {
+    if (autoLoginDone.current || authed || password === "") return;
+    try {
+      const savedAuth = localStorage.getItem("dsu-auth");
+      if (savedAuth) {
+        const { pw, expires } = JSON.parse(savedAuth);
+        if (pw && expires && Date.now() < expires && pw === password) {
+          autoLoginDone.current = true;
+          fetchData(selectedDays);
+        }
+      }
+    } catch {}
+  }, [password, authed, fetchData, selectedDays]);
 
   const handleRangeChange = (days: string) => {
     setSelectedDays(days);
