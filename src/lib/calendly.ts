@@ -16,39 +16,19 @@ export interface CalendlyGroup {
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function getJson(url: string, token: string, retries = 3) {
-  for (let attempt = 0; attempt < retries; attempt++) {
+async function getJson(url: string, token: string, retries = 2) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (res.status === 429) {
-      const wait = 1500 * Math.pow(2, attempt);
-      await delay(wait);
+    if (res.status === 429 && attempt < retries) {
+      await delay(1000 * (attempt + 1));
       continue;
     }
     if (!res.ok) throw new Error(`Calendly API ${res.status}`);
     return res.json();
   }
-  throw new Error("Calendly API 429 (Rate Limit nach mehreren Versuchen)");
-}
-
-/** Fuehrt async-Funktionen in Batches aus */
-async function batchProcess<T, R>(
-  items: T[],
-  fn: (item: T) => Promise<R>,
-  batchSize = 10,
-  delayMs = 200
-): Promise<R[]> {
-  const results: R[] = [];
-  for (let i = 0; i < items.length; i += batchSize) {
-    const batch = items.slice(i, i + batchSize);
-    const batchResults = await Promise.all(batch.map(fn));
-    results.push(...batchResults);
-    if (i + batchSize < items.length) {
-      await delay(delayMs);
-    }
-  }
-  return results;
+  throw new Error("Calendly API 429");
 }
 
 function berlinDay(iso: string): string {
@@ -75,7 +55,7 @@ async function getUserUri(token: string): Promise<string> {
   });
 
   if (res.status === 429) {
-    await new Promise((r) => setTimeout(r, 2000));
+    await delay(2000);
     const retry = await fetch(`${CALENDLY_BASE}/users/me`, {
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -131,10 +111,9 @@ export async function loadCalendly(
       return createdDay >= since && createdDay <= until;
     });
 
-    // UTM-Tracking aus Invitees laden — 10er-Batches, 429-Retry in getJson
-    const rows = await batchProcess(
-      filtered,
-      async (e) => {
+    // UTM-Tracking aus Invitees laden — parallel, 429 wird in getJson geretried
+    const rows: CalendlyRow[] = await Promise.all(
+      filtered.map(async (e) => {
         let utmCampaign = "";
         let utmContent = "";
         let utmTerm = "";
@@ -158,9 +137,7 @@ export async function loadCalendly(
           utmContent,
           utmTerm,
         };
-      },
-      10,
-      200
+      })
     );
 
     return { rows, error: null };
@@ -208,10 +185,9 @@ export async function loadUpcomingCalendly(): Promise<{
       url = payload.pagination?.next_page ?? null;
     }
 
-    // Invitees laden — 10er-Batches, 429-Retry in getJson
-    const withInvitees = await batchProcess(
-      events,
-      async (event) => {
+    // Invitees laden — parallel, 429 wird in getJson geretried
+    const withInvitees = await Promise.all(
+      events.map(async (event) => {
         let email = "";
         try {
           const eventUuid = event.uri?.split("/").pop();
@@ -231,9 +207,7 @@ export async function loadUpcomingCalendly(): Promise<{
           name: event.name ?? "Call",
           email,
         };
-      },
-      10,
-      200
+      })
     );
 
     // Nach Datum gruppieren
