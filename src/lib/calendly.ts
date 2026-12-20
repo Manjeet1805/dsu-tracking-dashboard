@@ -16,7 +16,7 @@ export interface CalendlyGroup {
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function getJson(url: string, token: string, retries = 2) {
+async function getJson(url: string, token: string, retries = 3) {
   for (let attempt = 0; attempt <= retries; attempt++) {
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${token}` },
@@ -29,6 +29,28 @@ async function getJson(url: string, token: string, retries = 2) {
     return res.json();
   }
   throw new Error("Calendly API 429");
+}
+
+/** Run async tasks with limited concurrency */
+async function mapWithLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]);
+    }
+  }
+  const workers = [];
+  for (let w = 0; w < Math.min(limit, items.length); w++) {
+    workers.push(worker());
+  }
+  await Promise.all(workers);
+  return results;
 }
 
 function berlinDay(iso: string): string {
@@ -111,34 +133,32 @@ export async function loadCalendly(
       return createdDay >= since && createdDay <= until;
     });
 
-    // UTM-Tracking aus Invitees laden — parallel, 429 wird in getJson geretried
-    const rows: CalendlyRow[] = await Promise.all(
-      filtered.map(async (e) => {
-        let utmCampaign = "";
-        let utmContent = "";
-        let utmTerm = "";
-        try {
-          const eventUuid = e.uri?.split("/").pop();
-          if (eventUuid) {
-            const inv = await getJson(
-              `${CALENDLY_BASE}/scheduled_events/${eventUuid}/invitees?count=1`,
-              token
-            );
-            const tracking = inv.collection?.[0]?.tracking ?? {};
-            utmCampaign = tracking.utm_campaign ?? "";
-            utmContent = tracking.utm_content ?? "";
-            utmTerm = tracking.utm_term ?? "";
-          }
-        } catch {}
-        return {
-          date: berlinDay(e.created_at ?? e.start_time ?? ""),
-          name: e.name ?? "Call",
-          utmCampaign,
-          utmContent,
-          utmTerm,
-        };
-      })
-    );
+    // UTM-Tracking aus Invitees laden — max 3 gleichzeitig, um 429 zu vermeiden
+    const rows: CalendlyRow[] = await mapWithLimit(filtered, 3, async (e) => {
+      let utmCampaign = "";
+      let utmContent = "";
+      let utmTerm = "";
+      try {
+        const eventUuid = e.uri?.split("/").pop();
+        if (eventUuid) {
+          const inv = await getJson(
+            `${CALENDLY_BASE}/scheduled_events/${eventUuid}/invitees?count=1`,
+            token
+          );
+          const tracking = inv.collection?.[0]?.tracking ?? {};
+          utmCampaign = tracking.utm_campaign ?? "";
+          utmContent = tracking.utm_content ?? "";
+          utmTerm = tracking.utm_term ?? "";
+        }
+      } catch {}
+      return {
+        date: berlinDay(e.created_at ?? e.start_time ?? ""),
+        name: e.name ?? "Call",
+        utmCampaign,
+        utmContent,
+        utmTerm,
+      };
+    });
 
     return { rows, error: null };
   } catch (error) {
@@ -185,30 +205,28 @@ export async function loadUpcomingCalendly(): Promise<{
       url = payload.pagination?.next_page ?? null;
     }
 
-    // Invitees laden — parallel, 429 wird in getJson geretried
-    const withInvitees = await Promise.all(
-      events.map(async (event) => {
-        let email = "";
-        try {
-          const eventUuid = event.uri?.split("/").pop();
-          if (eventUuid) {
-            const inv = await getJson(
-              `${CALENDLY_BASE}/scheduled_events/${eventUuid}/invitees?count=1`,
-              token
-            );
-            email = inv.collection?.[0]?.email ?? "";
-          }
-        } catch {
-          // Invitee-Daten sind optional
+    // Invitees laden — max 3 gleichzeitig, um 429 zu vermeiden
+    const withInvitees = await mapWithLimit(events, 3, async (event) => {
+      let email = "";
+      try {
+        const eventUuid = event.uri?.split("/").pop();
+        if (eventUuid) {
+          const inv = await getJson(
+            `${CALENDLY_BASE}/scheduled_events/${eventUuid}/invitees?count=1`,
+            token
+          );
+          email = inv.collection?.[0]?.email ?? "";
         }
-        return {
-          date: berlinDay(event.start_time ?? ""),
-          time: berlinTime(event.start_time ?? ""),
-          name: event.name ?? "Call",
-          email,
-        };
-      })
-    );
+      } catch {
+        // Invitee-Daten sind optional
+      }
+      return {
+        date: berlinDay(event.start_time ?? ""),
+        time: berlinTime(event.start_time ?? ""),
+        name: event.name ?? "Call",
+        email,
+      };
+    });
 
     // Nach Datum gruppieren
     const grouped = new Map<string, CalendlyGroup>();
