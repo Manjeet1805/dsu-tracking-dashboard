@@ -38,15 +38,19 @@ export async function GET(req: NextRequest) {
     if (dailyBudgetsParam) perDayBudgets = JSON.parse(dailyBudgetsParam);
   } catch {}
 
-  /* ── Daten parallel laden ─────────────────────────── */
-  const [typeform, calendly, upcoming, metaAds, metaSpend] =
-    await Promise.all([
-      loadTypeform(range.since, range.until),
-      loadCalendly(range.since, range.until),
-      loadUpcomingCalendly(),
-      loadMetaAds(range.since, range.until),
-      loadMetaDailySpend(range.since, range.until),
-    ]);
+  /* ── Daten parallel laden (Calendly sequentiell, um 429 zu vermeiden) */
+  const [typeform, calendlyResult, metaAds, metaSpend] = await Promise.all([
+    loadTypeform(range.since, range.until),
+    (async () => {
+      const cal = await loadCalendly(range.since, range.until);
+      const up = await loadUpcomingCalendly();
+      return { cal, up };
+    })(),
+    loadMetaAds(range.since, range.until),
+    loadMetaDailySpend(range.since, range.until),
+  ]);
+  const calendly = calendlyResult.cal;
+  const upcoming = calendlyResult.up;
 
   /* ── Metriken berechnen ───────────────────────────── */
   const totalResponses = typeform.rows.length;

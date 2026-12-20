@@ -22,7 +22,9 @@ async function getJson(url: string, token: string, retries = 3) {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (res.status === 429 && attempt < retries) {
-      await delay(1000 * (attempt + 1));
+      const ra = res.headers.get("Retry-After");
+      const waitMs = ra ? Math.min(Number(ra) * 1000, 10_000) : 2000 * (attempt + 1);
+      await delay(waitMs);
       continue;
     }
     if (!res.ok) throw new Error(`Calendly API ${res.status}`);
@@ -31,11 +33,12 @@ async function getJson(url: string, token: string, retries = 3) {
   throw new Error("Calendly API 429");
 }
 
-/** Run async tasks with limited concurrency */
+/** Run async tasks with limited concurrency and throttle */
 async function mapWithLimit<T, R>(
   items: T[],
   limit: number,
-  fn: (item: T) => Promise<R>
+  fn: (item: T) => Promise<R>,
+  gapMs = 300
 ): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let next = 0;
@@ -43,6 +46,7 @@ async function mapWithLimit<T, R>(
     while (next < items.length) {
       const i = next++;
       results[i] = await fn(items[i]);
+      if (next < items.length) await delay(gapMs);
     }
   }
   const workers = [];
