@@ -5,7 +5,7 @@ import {
   buildCustomRange,
 } from "@/lib/date-range";
 import { loadTypeform } from "@/lib/typeform";
-import { loadCalendly, loadUpcomingCalendly } from "@/lib/calendly";
+import { loadCalendly } from "@/lib/calendly";
 import { loadMetaAds, loadMetaDailySpend } from "@/lib/meta";
 import {
   verifyToken,
@@ -74,19 +74,13 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  /* ── Daten parallel laden (Calendly sequentiell, um 429 zu vermeiden) */
-  const [typeform, calendlyResult, metaAds, metaSpend] = await Promise.all([
+  /* ── Daten parallel laden ──────────────────────────── */
+  const [typeform, calendly, metaAds, metaSpend] = await Promise.all([
     loadTypeform(range.since, range.until),
-    (async () => {
-      const cal = await loadCalendly(range.since, range.until);
-      const up = await loadUpcomingCalendly();
-      return { cal, up };
-    })(),
+    loadCalendly(range.since, range.until),
     loadMetaAds(range.since, range.until),
     loadMetaDailySpend(range.since, range.until),
   ]);
-  const calendly = calendlyResult.cal;
-  const upcoming = calendlyResult.up;
 
   /* ── Metriken berechnen ───────────────────────────── */
   const totalResponses = typeform.rows.length;
@@ -297,11 +291,6 @@ export async function GET(req: NextRequest) {
       { label: "Qualifiziert", value: qualifiedCount },
       { label: "Calls gebucht", value: totalCalls },
     ],
-    upcoming: {
-      groups: upcoming.groups,
-      total: upcoming.total,
-      error: upcoming.error,
-    },
     adPerformance,
     metaAds: {
       rows: metaAds.rows,

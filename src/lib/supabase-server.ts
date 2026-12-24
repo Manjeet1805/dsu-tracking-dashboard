@@ -48,12 +48,13 @@ export function buildCacheKey(params: {
 /**
  * TTL in seconds for a cache key.
  * - "today" (days:1) = 2 minutes (data changes throughout the day)
- * - Everything else  = 5 minutes
+ * - "yesterday" (days:-1) = 10 minutes
+ * - Everything else  = 15 minutes (historische Daten aendern sich kaum)
  */
 export function getCacheTtl(cacheKey: string): number {
   if (cacheKey.startsWith("days:1|") || cacheKey === "days:1") return 120;
-  if (cacheKey.startsWith("days:-1|") || cacheKey === "days:-1") return 300;
-  return 300; // 5 minutes
+  if (cacheKey.startsWith("days:-1|") || cacheKey === "days:-1") return 600;
+  return 900; // 15 minutes
 }
 
 /** Get cached dashboard response if still fresh, or null */

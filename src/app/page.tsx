@@ -105,7 +105,7 @@ interface DashboardData {
   kpi: KPI;
   daily: DailyRow[];
   funnel: FunnelStep[];
-  upcoming: { groups: UpcomingGroup[]; total: number; error: string | null };
+  upcoming?: { groups: UpcomingGroup[]; total: number; error: string | null };
   adPerformance: {
     id: string; name: string; responses: number; qualified: number; calls: number;
     adSets: {
@@ -637,6 +637,9 @@ export default function Dashboard() {
   const [salesError, setSalesError] = useState<string | null>(null);
   const [salesSuccess, setSalesSuccess] = useState<string | null>(null);
   const [salesDbLoading, setSalesDbLoading] = useState(false);
+  const [upcomingData, setUpcomingData] = useState<{
+    groups: UpcomingGroup[]; total: number; error: string | null;
+  } | null>(null);
 
   /* ── Supabase Auth Session ──────────────────────── */
   useEffect(() => {
@@ -692,6 +695,21 @@ export default function Dashboard() {
   const toggleTheme = () =>
     setTheme((t) => (t === "dark" ? "light" : "dark"));
 
+  /* ── Upcoming Calls lazy laden ─────────────────── */
+  const fetchUpcoming = useCallback(async (accessToken: string) => {
+    try {
+      const res = await fetch("/api/dashboard/upcoming", {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (res.ok) {
+        const json = await res.json();
+        setUpcomingData(json);
+      }
+    } catch {
+      // Upcoming-Fehler sind nicht kritisch
+    }
+  }, []);
+
   /* ── Load Sales Reports from Supabase ──────────── */
   const loadSalesReports = useCallback(async (accessToken: string) => {
     setSalesDbLoading(true);
@@ -745,6 +763,21 @@ export default function Dashboard() {
   const fetchData = useCallback(
     async (days: string, from?: string, to?: string) => {
       if (!session?.access_token) return;
+
+      /* Sofort gecachte Daten anzeigen (SWR) */
+      const cacheKey = from && to
+        ? `dsu-cache|range:${from}:${to}`
+        : `dsu-cache|days:${days || "30"}`;
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        if (raw) {
+          const { data: cached, ts } = JSON.parse(raw);
+          if (Date.now() - ts < 30 * 60 * 1000 && cached) {
+            setData(cached); // Sofort anzeigen
+          }
+        }
+      } catch {}
+
       setDataLoading(true);
       setError(null);
       try {
@@ -777,6 +810,10 @@ export default function Dashboard() {
         if (!res.ok) throw new Error(`API Fehler ${res.status}`);
         const json = await res.json();
         setData(json);
+        /* Frische Daten in Client-Cache schreiben */
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify({ data: json, ts: Date.now() }));
+        } catch {}
       } catch (err) {
         setError(err instanceof Error ? err.message : "Fehler beim Laden");
       } finally {
@@ -793,7 +830,8 @@ export default function Dashboard() {
     initialLoadDone.current = true;
     fetchData(selectedDays);
     loadSalesReports(session.access_token);
-  }, [session, fetchData, selectedDays, loadSalesReports]);
+    fetchUpcoming(session.access_token);
+  }, [session, fetchData, selectedDays, loadSalesReports, fetchUpcoming]);
 
   const handleRangeChange = (days: string) => {
     setSelectedDays(days);
@@ -1069,7 +1107,8 @@ export default function Dashboard() {
   }
 
   /* ── Dashboard ────────────────────────────────────── */
-  const { kpi, daily, funnel, upcoming, metaAds, errors } = data;
+  const { kpi, daily, funnel, metaAds, errors } = data;
+  const upcoming = upcomingData ?? data.upcoming ?? { groups: [], total: 0, error: null };
   const hasErrors = Object.values(errors).some(Boolean);
 
   // Sales data for current range
@@ -1730,7 +1769,12 @@ export default function Dashboard() {
                 </span>
               )}
             </h2>
-            {upcoming.error ? (
+            {!upcomingData && !data.upcoming ? (
+              <div className="flex items-center gap-2 text-content-muted text-sm">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Laden...
+              </div>
+            ) : upcoming.error ? (
               <p className="text-red-500 text-sm">{upcoming.error}</p>
             ) : upcoming.groups.length === 0 ? (
               <p className="text-content-muted text-sm">
