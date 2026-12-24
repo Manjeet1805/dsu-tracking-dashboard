@@ -19,6 +19,7 @@ import {
   EyeOff,
   LogOut,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ClipboardPaste,
   DollarSign,
@@ -311,6 +312,280 @@ function ParticleBackground({ theme }: { theme: "dark" | "light" }) {
   );
 }
 
+/* ── Date Range Picker (Reiseseiten-Stil) ──────────── */
+const WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const MONTH_NAMES = [
+  "Januar", "Februar", "März", "April", "Mai", "Juni",
+  "Juli", "August", "September", "Oktober", "November", "Dezember",
+];
+
+function getDaysInMonth(year: number, month: number): number {
+  return new Date(year, month + 1, 0).getDate();
+}
+
+function getFirstDayOfWeek(year: number, month: number): number {
+  const d = new Date(year, month, 1).getDay();
+  return d === 0 ? 6 : d - 1; // Mo=0 ... So=6
+}
+
+function toDateStr(y: number, m: number, d: number): string {
+  return `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+function DateRangePicker({
+  from,
+  to,
+  onSelect,
+  theme,
+}: {
+  from: string;
+  to: string;
+  onSelect: (from: string, to: string) => void;
+  theme: "dark" | "light";
+}) {
+  const [open, setOpen] = useState(false);
+  const [pickStart, setPickStart] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+
+  // Show two months: current month and next
+  const today = new Date();
+  const [viewYear, setViewYear] = useState(today.getFullYear());
+  const [viewMonth, setViewMonth] = useState(today.getMonth());
+
+  // Close on outside click
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
+        setPickStart(null);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [open]);
+
+  const prevMonth = () => {
+    if (viewMonth === 0) { setViewMonth(11); setViewYear(viewYear - 1); }
+    else setViewMonth(viewMonth - 1);
+  };
+  const nextMonth = () => {
+    if (viewMonth === 11) { setViewMonth(0); setViewYear(viewYear + 1); }
+    else setViewMonth(viewMonth + 1);
+  };
+
+  const handleDayClick = (dateStr: string) => {
+    if (!pickStart) {
+      // First click: set start
+      setPickStart(dateStr);
+    } else {
+      // Second click: set range and close
+      let f = pickStart;
+      let t = dateStr;
+      if (f > t) [f, t] = [t, f]; // swap if backwards
+      setPickStart(null);
+      setOpen(false);
+      onSelect(f, t);
+    }
+  };
+
+  const isInRange = (dateStr: string): boolean => {
+    if (pickStart && hovered) {
+      const a = pickStart < hovered ? pickStart : hovered;
+      const b = pickStart < hovered ? hovered : pickStart;
+      return dateStr >= a && dateStr <= b;
+    }
+    if (from && to) return dateStr >= from && dateStr <= to;
+    return false;
+  };
+
+  const isStart = (dateStr: string): boolean => {
+    if (pickStart) return dateStr === pickStart;
+    return dateStr === from;
+  };
+
+  const isEnd = (dateStr: string): boolean => {
+    if (pickStart && hovered) {
+      const a = pickStart < hovered ? pickStart : hovered;
+      const b = pickStart < hovered ? hovered : pickStart;
+      return dateStr === b;
+    }
+    return dateStr === to;
+  };
+
+  const renderMonth = (year: number, month: number) => {
+    const daysCount = getDaysInMonth(year, month);
+    const firstDay = getFirstDayOfWeek(year, month);
+    const cells: React.ReactNode[] = [];
+
+    // Empty cells before first day
+    for (let i = 0; i < firstDay; i++) {
+      cells.push(<div key={`empty-${i}`} className="w-9 h-9" />);
+    }
+
+    for (let d = 1; d <= daysCount; d++) {
+      const dateStr = toDateStr(year, month, d);
+      const todayStr = toDateStr(today.getFullYear(), today.getMonth(), today.getDate());
+      const inRange = isInRange(dateStr);
+      const start = isStart(dateStr);
+      const end = isEnd(dateStr);
+      const isToday = dateStr === todayStr;
+
+      cells.push(
+        <button
+          key={d}
+          type="button"
+          onClick={() => handleDayClick(dateStr)}
+          onMouseEnter={() => setHovered(dateStr)}
+          className={`w-9 h-9 text-sm rounded-lg relative transition-all
+            ${start || end
+              ? "bg-blue-600 text-white font-semibold z-10"
+              : inRange
+                ? theme === "dark"
+                  ? "bg-blue-600/20 text-blue-300"
+                  : "bg-blue-100 text-blue-800"
+                : isToday
+                  ? "font-semibold text-blue-500"
+                  : "text-content hover:bg-surface-raised"
+            }
+          `}
+        >
+          {d}
+        </button>
+      );
+    }
+
+    return (
+      <div className="w-[280px]">
+        <div className="text-center text-sm font-semibold text-content mb-3">
+          {MONTH_NAMES[month]} {year}
+        </div>
+        <div className="grid grid-cols-7 gap-0.5 mb-1">
+          {WEEKDAYS.map((wd) => (
+            <div key={wd} className="w-9 h-7 flex items-center justify-center text-xs text-content-muted font-medium">
+              {wd}
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-7 gap-0.5">
+          {cells}
+        </div>
+      </div>
+    );
+  };
+
+  // Second month
+  const month2 = viewMonth === 11 ? 0 : viewMonth + 1;
+  const year2 = viewMonth === 11 ? viewYear + 1 : viewYear;
+
+  // Format display
+  const formatDate = (d: string) => {
+    if (!d) return "";
+    const [y, m, day] = d.split("-");
+    return `${day}.${m}.${y}`;
+  };
+
+  const displayText = from && to
+    ? `${formatDate(from)} — ${formatDate(to)}`
+    : from
+      ? `${formatDate(from)} — ...`
+      : "Zeitraum wählen";
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(!open);
+          if (!open) {
+            setPickStart(null);
+            setHovered(null);
+            // Set view to current "from" month or current month
+            if (from) {
+              const [y, m] = from.split("-").map(Number);
+              setViewYear(y);
+              setViewMonth(m - 1);
+            } else {
+              setViewYear(today.getFullYear());
+              setViewMonth(today.getMonth());
+            }
+          }
+        }}
+        className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition ${
+          from && to
+            ? "bg-blue-600 text-white"
+            : "bg-surface-card text-content-secondary hover:bg-surface-raised border border-edge"
+        }`}
+      >
+        <Calendar className="w-4 h-4" />
+        {displayText}
+      </button>
+
+      {open && (
+        <div
+          className="absolute right-0 top-full mt-2 z-50 p-5 rounded-2xl border shadow-2xl"
+          style={{
+            background: theme === "dark" ? "#1e293b" : "#ffffff",
+            borderColor: theme === "dark" ? "#334155" : "#e2e8f0",
+          }}
+          onMouseLeave={() => setHovered(null)}
+        >
+          {/* Hint */}
+          <div className="text-xs text-content-muted mb-3 text-center">
+            {pickStart
+              ? "Enddatum wählen"
+              : "Startdatum wählen"}
+          </div>
+
+          <div className="flex gap-6 items-start">
+            {/* Prev arrow */}
+            <button
+              type="button"
+              onClick={prevMonth}
+              className="mt-0.5 p-1 rounded-lg hover:bg-surface-raised text-content-secondary transition-colors"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+
+            {/* Month 1 */}
+            {renderMonth(viewYear, viewMonth)}
+
+            {/* Month 2 */}
+            {renderMonth(year2, month2)}
+
+            {/* Next arrow */}
+            <button
+              type="button"
+              onClick={nextMonth}
+              className="mt-0.5 p-1 rounded-lg hover:bg-surface-raised text-content-secondary transition-colors"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Quick actions */}
+          <div className="flex gap-2 mt-4 pt-3 border-t border-edge justify-end">
+            {from && to && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setPickStart(null);
+                  onSelect("", "");
+                }}
+                className="text-xs text-content-muted hover:text-content transition-colors"
+              >
+                Zurücksetzen
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ── Theme Toggle Button ────────────────────────────── */
 function ThemeToggle({
   theme,
@@ -524,14 +799,6 @@ export default function Dashboard() {
     setSelectedDays(days);
     setShowCustom(false);
     fetchData(days);
-  };
-
-  const handleCustomRange = () => {
-    if (customFrom && customTo) {
-      setShowCustom(true);
-      setSelectedDays("");
-      fetchData("", customFrom, customTo);
-    }
   };
 
   /* ── Auto-Refresh alle 5 Minuten ──────────────────── */
@@ -942,31 +1209,25 @@ export default function Dashboard() {
               <span className="text-xs font-medium">Laden...</span>
             </div>
           )}
-          <div className="flex items-center gap-2 ml-auto">
-            <input
-              type="date"
-              value={customFrom}
-              onChange={(e) => setCustomFrom(e.target.value)}
-              className="px-3 py-2 bg-surface-card border border-edge rounded-lg text-sm text-content focus:outline-none focus:border-blue-500"
+          <div className="ml-auto">
+            <DateRangePicker
+              from={customFrom}
+              to={customTo}
+              onSelect={(f, t) => {
+                if (f && t) {
+                  setCustomFrom(f);
+                  setCustomTo(t);
+                  setShowCustom(true);
+                  setSelectedDays("");
+                  fetchData("", f, t);
+                } else {
+                  setCustomFrom("");
+                  setCustomTo("");
+                  setShowCustom(false);
+                }
+              }}
+              theme={theme}
             />
-            <span className="text-content-muted">—</span>
-            <input
-              type="date"
-              value={customTo}
-              onChange={(e) => setCustomTo(e.target.value)}
-              className="px-3 py-2 bg-surface-card border border-edge rounded-lg text-sm text-content focus:outline-none focus:border-blue-500"
-            />
-            <button
-              onClick={handleCustomRange}
-              disabled={!customFrom || !customTo}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
-                showCustom
-                  ? "bg-blue-600 text-white"
-                  : "bg-surface-card text-content-secondary hover:bg-surface-raised border border-edge disabled:opacity-50"
-              }`}
-            >
-              Zeitraum
-            </button>
           </div>
         </div>
 
