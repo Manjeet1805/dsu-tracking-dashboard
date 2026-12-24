@@ -24,12 +24,15 @@ import {
   DollarSign,
   Target,
   Trash2,
+  Mail,
 } from "lucide-react";
 import {
   parseSalesReport,
   aggregateSalesReports,
   type SalesReport,
 } from "@/lib/sales-parser";
+import { supabase } from "@/lib/supabase";
+import type { Session } from "@supabase/supabase-js";
 import {
   AreaChart,
   Area,
@@ -111,6 +114,29 @@ interface DashboardData {
   }[];
   metaAds: { rows: MetaAdRow[]; error: string | null };
   errors: Record<string, string | null>;
+}
+
+/* ── DB Sales Report type ──────────────────────────── */
+interface DbSalesReport {
+  id: string;
+  date: string;
+  raw_text: string;
+  call_performance: SalesReport["callPerformance"];
+  sales_performance: SalesReport["salesPerformance"];
+  total_revenue: number;
+  breakdown: SalesReport["breakdown"];
+}
+
+function dbToSalesReport(db: DbSalesReport): SalesReport {
+  return {
+    date: db.date,
+    rawText: db.raw_text,
+    parsedAt: "",
+    callPerformance: db.call_performance,
+    salesPerformance: db.sales_performance,
+    totalRevenue: db.total_revenue,
+    breakdown: db.breakdown,
+  };
 }
 
 /* ── Helpers ────────────────────────────────────────── */
@@ -312,11 +338,14 @@ function ThemeToggle({
 
 /* ── Main Component ─────────────────────────────────── */
 export default function Dashboard() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [authed, setAuthed] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loginLoading, setLoginLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<DashboardData | null>(null);
+  const [dataLoading, setDataLoading] = useState(false);
   const [selectedDays, setSelectedDays] = useState("30");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
@@ -332,6 +361,25 @@ export default function Dashboard() {
   const [salesPreview, setSalesPreview] = useState<SalesReport | null>(null);
   const [salesError, setSalesError] = useState<string | null>(null);
   const [salesSuccess, setSalesSuccess] = useState<string | null>(null);
+  const [salesDbLoading, setSalesDbLoading] = useState(false);
+
+  /* ── Supabase Auth Session ──────────────────────── */
+  useEffect(() => {
+    // Check existing session
+    supabase.auth.getSession().then(({ data: { session: s } }) => {
+      setSession(s);
+      setAuthLoading(false);
+    });
+
+    // Listen for auth changes
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (_event, s) => {
+        setSession(s);
+      }
+    );
+
+    return () => subscription.unsubscribe();
+  }, []);
 
   /* ── Theme & Budget aus localStorage laden ────── */
   useEffect(() => {
@@ -344,22 +392,6 @@ export default function Dashboard() {
       if (savedDefault) setDefaultBudget(savedDefault);
       const savedDaily = localStorage.getItem("dsu-daily-budgets");
       if (savedDaily) setDailyBudgets(JSON.parse(savedDaily));
-    } catch {}
-    try {
-      const savedSales = localStorage.getItem("dsu-sales-reports");
-      if (savedSales) setSalesReports(JSON.parse(savedSales));
-    } catch {}
-    // Gespeichertes Passwort laden (temporaer, ein paar Stunden gueltig)
-    try {
-      const savedAuth = localStorage.getItem("dsu-auth");
-      if (savedAuth) {
-        const { pw, expires } = JSON.parse(savedAuth);
-        if (pw && expires && Date.now() < expires) {
-          setPassword(pw);
-        } else {
-          localStorage.removeItem("dsu-auth");
-        }
-      }
     } catch {}
   }, []);
 
@@ -382,31 +414,66 @@ export default function Dashboard() {
     } catch {}
   }, [dailyBudgets]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem("dsu-sales-reports", JSON.stringify(salesReports));
-    } catch {}
-  }, [salesReports]);
-
   const toggleTheme = () =>
     setTheme((t) => (t === "dark" ? "light" : "dark"));
 
-  /* ── Logout ──────────────────────────────────────── */
-  const handleLogout = () => {
-    setAuthed(false);
-    setData(null);
-    setPassword("");
+  /* ── Load Sales Reports from Supabase ──────────── */
+  const loadSalesReports = useCallback(async (accessToken: string) => {
+    setSalesDbLoading(true);
+    try {
+      const res = await fetch("/api/sales-reports", {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const reports: SalesReport[] = (json.reports || []).map(dbToSalesReport);
+        setSalesReports(reports);
+      }
+    } catch {
+      // Sales reports load failure is non-critical
+    } finally {
+      setSalesDbLoading(false);
+    }
+  }, []);
+
+  /* ── Login ──────────────────────────────────────── */
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginLoading(true);
     setError(null);
-    try { localStorage.removeItem("dsu-auth"); } catch {}
+
+    const { error: authError } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
+
+    if (authError) {
+      setError(authError.message === "Invalid login credentials"
+        ? "Falsche E-Mail oder Passwort"
+        : authError.message);
+      setLoginLoading(false);
+      return;
+    }
+    setLoginLoading(false);
+  };
+
+  /* ── Logout ──────────────────────────────────────── */
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setSession(null);
+    setData(null);
+    setError(null);
+    setSalesReports([]);
   };
 
   /* ── Data Fetching ───────────────────────────────── */
   const fetchData = useCallback(
     async (days: string, from?: string, to?: string) => {
-      setLoading(true);
+      if (!session?.access_token) return;
+      setDataLoading(true);
       setError(null);
       try {
-        const params = new URLSearchParams({ pw: password });
+        const params = new URLSearchParams();
         if (defaultBudget) params.set("defaultBudget", defaultBudget);
         // Per-Day Budget Overrides mitsenden
         const budgetOverrides: Record<string, number> = {};
@@ -422,53 +489,36 @@ export default function Dashboard() {
         } else {
           params.set("days", days);
         }
-        const res = await fetch(`/api/dashboard?${params}`);
+        const res = await fetch(`/api/dashboard?${params}`, {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        });
         if (res.status === 401) {
-          setAuthed(false);
-          setError("Falsches Passwort");
-          try { localStorage.removeItem("dsu-auth"); } catch {}
+          // Token expired – sign out
+          await supabase.auth.signOut();
+          setSession(null);
+          setError("Session abgelaufen, bitte erneut anmelden");
           return;
         }
         if (!res.ok) throw new Error(`API Fehler ${res.status}`);
         const json = await res.json();
         setData(json);
-        setAuthed(true);
-        // Passwort fuer 8 Stunden speichern
-        try {
-          localStorage.setItem("dsu-auth", JSON.stringify({
-            pw: password,
-            expires: Date.now() + 8 * 60 * 60 * 1000,
-          }));
-        } catch {}
       } catch (err) {
         setError(err instanceof Error ? err.message : "Fehler beim Laden");
       } finally {
-        setLoading(false);
+        setDataLoading(false);
       }
     },
-    [password, defaultBudget, dailyBudgets]
+    [session?.access_token, defaultBudget, dailyBudgets]
   );
 
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    fetchData(selectedDays);
-  };
-
-  // Auto-Login wenn gespeichertes Passwort vorhanden
-  const autoLoginDone = useRef(false);
+  /* ── Auto-load data + sales on session ──────────── */
+  const initialLoadDone = useRef(false);
   useEffect(() => {
-    if (autoLoginDone.current || authed || password === "") return;
-    try {
-      const savedAuth = localStorage.getItem("dsu-auth");
-      if (savedAuth) {
-        const { pw, expires } = JSON.parse(savedAuth);
-        if (pw && expires && Date.now() < expires && pw === password) {
-          autoLoginDone.current = true;
-          fetchData(selectedDays);
-        }
-      }
-    } catch {}
-  }, [password, authed, fetchData, selectedDays]);
+    if (!session || initialLoadDone.current) return;
+    initialLoadDone.current = true;
+    fetchData(selectedDays);
+    loadSalesReports(session.access_token);
+  }, [session, fetchData, selectedDays, loadSalesReports]);
 
   const handleRangeChange = (days: string) => {
     setSelectedDays(days);
@@ -486,7 +536,7 @@ export default function Dashboard() {
 
   /* ── Auto-Refresh alle 5 Minuten ──────────────────── */
   useEffect(() => {
-    if (!authed) return;
+    if (!session) return;
     const id = setInterval(
       () => {
         if (showCustom) fetchData("", customFrom, customTo);
@@ -495,7 +545,7 @@ export default function Dashboard() {
       5 * 60 * 1000
     );
     return () => clearInterval(id);
-  }, [authed, selectedDays, showCustom, customFrom, customTo, fetchData]);
+  }, [session, selectedDays, showCustom, customFrom, customTo, fetchData]);
 
   /* ── Sales Report Handlers ──────────────────────── */
   const handleParseSales = () => {
@@ -510,23 +560,53 @@ export default function Dashboard() {
     setSalesPreview(parsed);
   };
 
-  const handleSaveSales = () => {
-    if (!salesPreview) return;
-    setSalesReports((prev) => {
-      // Replace if same date already exists
-      const filtered = prev.filter((r) => r.date !== salesPreview.date);
-      return [...filtered, salesPreview].sort((a, b) =>
-        b.date.localeCompare(a.date)
-      );
-    });
-    setSalesInput("");
-    setSalesPreview(null);
-    setSalesSuccess(`Report fuer ${salesPreview.date} gespeichert!`);
-    setTimeout(() => setSalesSuccess(null), 3000);
+  const handleSaveSales = async () => {
+    if (!salesPreview || !session?.access_token) return;
+    setSalesDbLoading(true);
+    try {
+      const res = await fetch("/api/sales-reports", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          date: salesPreview.date,
+          raw_text: salesPreview.rawText,
+          call_performance: salesPreview.callPerformance,
+          sales_performance: salesPreview.salesPerformance,
+          total_revenue: salesPreview.totalRevenue,
+          breakdown: salesPreview.breakdown,
+        }),
+      });
+      if (!res.ok) {
+        const json = await res.json();
+        throw new Error(json.error || "Fehler beim Speichern");
+      }
+      // Refresh from DB
+      await loadSalesReports(session.access_token);
+      setSalesInput("");
+      setSalesPreview(null);
+      setSalesSuccess(`Report fuer ${salesPreview.date} gespeichert!`);
+      setTimeout(() => setSalesSuccess(null), 3000);
+    } catch (err) {
+      setSalesError(err instanceof Error ? err.message : "Fehler beim Speichern");
+    } finally {
+      setSalesDbLoading(false);
+    }
   };
 
-  const handleDeleteSalesReport = (date: string) => {
-    setSalesReports((prev) => prev.filter((r) => r.date !== date));
+  const handleDeleteSalesReport = async (date: string) => {
+    if (!session?.access_token) return;
+    try {
+      const res = await fetch(`/api/sales-reports?date=${date}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      if (res.ok) {
+        await loadSalesReports(session.access_token);
+      }
+    } catch {}
   };
 
   /* ── Chart Colors (theme-aware) ──────────────────── */
@@ -538,8 +618,17 @@ export default function Dashboard() {
     tooltipText: theme === "dark" ? "#f1f5f9" : "#0f172a",
   };
 
+  /* ── Auth Loading ───────────────────────────────── */
+  if (authLoading) {
+    return (
+      <div className="min-h-screen login-gradient-bg flex items-center justify-center">
+        <Loader2 className="w-8 h-8 animate-spin text-indigo-400" />
+      </div>
+    );
+  }
+
   /* ── Login Screen ────────────────────────────────── */
-  if (!authed) {
+  if (!session) {
     return (
       <div className="min-h-screen login-gradient-bg flex items-center justify-center p-4 relative overflow-hidden">
         <ParticleBackground theme={theme} />
@@ -571,35 +660,56 @@ export default function Dashboard() {
             </div>
             <h1 className="text-2xl font-bold text-content">DSU Dashboard</h1>
             <p className="text-sm text-content-muted mt-2">
-              Passwort eingeben um fortzufahren
+              Anmelden um fortzufahren
             </p>
           </div>
 
-          <div className="relative">
-            <input
-              type={showPw ? "text" : "password"}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Passwort"
-              className="login-input w-full px-4 py-3.5 pr-12 rounded-xl text-content placeholder-content-muted focus:outline-none transition-all"
-              style={{
-                background:
-                  theme === "dark"
-                    ? "rgba(51, 65, 85, 0.5)"
-                    : "rgba(255, 255, 255, 0.7)",
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => setShowPw(!showPw)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-content-muted hover:text-content transition-colors"
-            >
-              {showPw ? (
-                <EyeOff className="w-4 h-4" />
-              ) : (
-                <Eye className="w-4 h-4" />
-              )}
-            </button>
+          <div className="space-y-3">
+            <div className="relative">
+              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-content-muted" />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="E-Mail"
+                className="login-input w-full pl-10 pr-4 py-3.5 rounded-xl text-content placeholder-content-muted focus:outline-none transition-all"
+                style={{
+                  background:
+                    theme === "dark"
+                      ? "rgba(51, 65, 85, 0.5)"
+                      : "rgba(255, 255, 255, 0.7)",
+                }}
+                autoComplete="email"
+              />
+            </div>
+            <div className="relative">
+              <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-content-muted" />
+              <input
+                type={showPw ? "text" : "password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Passwort"
+                className="login-input w-full pl-10 pr-12 py-3.5 rounded-xl text-content placeholder-content-muted focus:outline-none transition-all"
+                style={{
+                  background:
+                    theme === "dark"
+                      ? "rgba(51, 65, 85, 0.5)"
+                      : "rgba(255, 255, 255, 0.7)",
+                }}
+                autoComplete="current-password"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPw(!showPw)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-content-muted hover:text-content transition-colors"
+              >
+                {showPw ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+            </div>
           </div>
 
           {error && (
@@ -610,10 +720,10 @@ export default function Dashboard() {
 
           <button
             type="submit"
-            disabled={loading || !password}
+            disabled={loginLoading || !email || !password}
             className="login-btn w-full py-4 text-white font-bold text-base rounded-xl transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
           >
-            {loading ? (
+            {loginLoading ? (
               <Loader2 className="w-5 h-5 animate-spin" />
             ) : (
               "Anmelden"
@@ -624,7 +734,55 @@ export default function Dashboard() {
     );
   }
 
-  if (!data) return null;
+  /* ── Dashboard (authed but data still loading) ──── */
+  if (!data) {
+    return (
+      <div className="min-h-screen bg-surface text-content">
+        <header className="border-b border-edge bg-surface-card/80 backdrop-blur-sm sticky top-0 z-30">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-lg bg-blue-600/20 flex items-center justify-center">
+                <BarChart3 className="w-5 h-5 text-blue-500" />
+              </div>
+              <div>
+                <h1 className="text-lg font-semibold">DSU Dashboard</h1>
+                <p className="text-xs text-content-secondary">Daten werden geladen...</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <ThemeToggle theme={theme} onToggle={toggleTheme} />
+              <button
+                onClick={handleLogout}
+                className="p-2 rounded-xl border border-edge hover:bg-surface-raised transition-all text-content-secondary hover:text-red-500"
+                title="Abmelden"
+              >
+                <LogOut className="w-[18px] h-[18px]" />
+              </button>
+            </div>
+          </div>
+        </header>
+        <div className="flex items-center justify-center py-32">
+          {error ? (
+            <div className="text-center space-y-4">
+              <AlertCircle className="w-10 h-10 text-red-500 mx-auto" />
+              <p className="text-red-500">{error}</p>
+              <button
+                onClick={() => fetchData(selectedDays)}
+                className="px-5 py-2 bg-blue-600 text-white rounded-xl text-sm font-medium hover:bg-blue-700 transition-colors"
+              >
+                Erneut versuchen
+              </button>
+            </div>
+          ) : (
+            <div className="text-center space-y-3">
+              <Loader2 className="w-8 h-8 animate-spin text-blue-500 mx-auto" />
+              <p className="text-content-muted text-sm">Dashboard wird geladen...</p>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   /* ── Datums-Range fuer Budget-Editor ──────────────── */
   const rangeDates: string[] = [];
@@ -675,6 +833,9 @@ export default function Dashboard() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <span className="text-xs text-content-muted hidden sm:inline">
+              {session.user.email}
+            </span>
             <ThemeToggle theme={theme} onToggle={toggleTheme} />
             <button
               onClick={() =>
@@ -682,12 +843,12 @@ export default function Dashboard() {
                   ? fetchData("", customFrom, customTo)
                   : fetchData(selectedDays)
               }
-              disabled={loading}
+              disabled={dataLoading}
               className="p-2 rounded-xl border border-edge hover:bg-surface-raised transition-all text-content-secondary hover:text-content"
               title="Aktualisieren"
             >
               <RefreshCw
-                className={`w-[18px] h-[18px] ${loading ? "animate-spin" : ""}`}
+                className={`w-[18px] h-[18px] ${dataLoading ? "animate-spin" : ""}`}
               />
             </button>
             <button
@@ -1488,8 +1649,10 @@ export default function Dashboard() {
                 </h2>
                 <button
                   onClick={handleSaveSales}
-                  className="px-5 py-2 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors"
+                  disabled={salesDbLoading}
+                  className="px-5 py-2 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors disabled:opacity-60 flex items-center gap-2"
                 >
+                  {salesDbLoading && <Loader2 className="w-4 h-4 animate-spin" />}
                   Speichern
                 </button>
               </div>
@@ -1536,7 +1699,12 @@ export default function Dashboard() {
                 </span>
               )}
             </h2>
-            {salesReports.length === 0 ? (
+            {salesDbLoading && salesReports.length === 0 ? (
+              <div className="text-center py-4">
+                <Loader2 className="w-5 h-5 animate-spin text-blue-500 mx-auto mb-2" />
+                <p className="text-content-muted text-sm">Lade Reports...</p>
+              </div>
+            ) : salesReports.length === 0 ? (
               <p className="text-content-muted text-sm py-4 text-center">
                 Noch keine Sales Reports gespeichert. Fuege oben Logans Daily Report ein.
               </p>

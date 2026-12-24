@@ -7,13 +7,24 @@ import {
 import { loadTypeform } from "@/lib/typeform";
 import { loadCalendly, loadUpcomingCalendly } from "@/lib/calendly";
 import { loadMetaAds, loadMetaDailySpend } from "@/lib/meta";
+import { verifyToken } from "@/lib/supabase-server";
 
 export async function GET(req: NextRequest) {
-  /* ── Auth ─────────────────────────────────────────── */
+  /* ── Auth (Supabase Token oder Legacy-Passwort) ───── */
+  const auth = req.headers.get("authorization");
   const pw = req.nextUrl.searchParams.get("pw");
-  const expected = process.env.DASHBOARD_PASSWORD;
-  if (expected && pw !== expected) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  if (auth?.startsWith("Bearer ")) {
+    const user = await verifyToken(auth.slice(7));
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+  } else {
+    // Legacy password fallback
+    const expected = process.env.DASHBOARD_PASSWORD;
+    if (expected && pw !== expected) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
   }
 
   /* ── Datum-Range ──────────────────────────────────── */
