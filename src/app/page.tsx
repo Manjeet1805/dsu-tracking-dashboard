@@ -862,7 +862,30 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      {/* Loading Bar beim Daten-Refresh */}
+      {dataLoading && data && (
+        <div className="fixed top-[65px] left-0 right-0 z-40">
+          <div className="h-1 w-full overflow-hidden" style={{ background: theme === "dark" ? "rgba(30,41,59,0.5)" : "rgba(226,232,240,0.5)" }}>
+            <div
+              className="h-full rounded-full"
+              style={{
+                background: "linear-gradient(90deg, #3b82f6, #6366f1, #3b82f6)",
+                backgroundSize: "200% 100%",
+                animation: "loadingBar 1.5s ease-in-out infinite",
+                width: "40%",
+              }}
+            />
+          </div>
+        </div>
+      )}
+      <style>{`
+        @keyframes loadingBar {
+          0% { transform: translateX(-100%); }
+          100% { transform: translateX(350%); }
+        }
+      `}</style>
+
+      <main className={`max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6 transition-opacity duration-300 ${dataLoading && data ? "opacity-50 pointer-events-none" : "opacity-100"}`}>
         {/* Tab Bar */}
         <div className="flex gap-1 p-1 bg-surface-card border border-edge rounded-xl w-fit">
           <button
@@ -913,6 +936,12 @@ export default function Dashboard() {
               {opt.label}
             </button>
           ))}
+          {dataLoading && (
+            <div className="flex items-center gap-1.5 text-blue-500">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span className="text-xs font-medium">Laden...</span>
+            </div>
+          )}
           <div className="flex items-center gap-2 ml-auto">
             <input
               type="date"

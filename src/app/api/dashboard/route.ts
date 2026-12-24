@@ -7,7 +7,12 @@ import {
 import { loadTypeform } from "@/lib/typeform";
 import { loadCalendly, loadUpcomingCalendly } from "@/lib/calendly";
 import { loadMetaAds, loadMetaDailySpend } from "@/lib/meta";
-import { verifyToken } from "@/lib/supabase-server";
+import {
+  verifyToken,
+  buildCacheKey,
+  getCachedResponse,
+  setCachedResponse,
+} from "@/lib/supabase-server";
 
 export async function GET(req: NextRequest) {
   /* ── Auth (Supabase Token oder Legacy-Passwort) ───── */
@@ -41,13 +46,33 @@ export async function GET(req: NextRequest) {
     range = buildRange(Number(days) || 30);
   }
 
-
   const defaultBudget = Number(req.nextUrl.searchParams.get("defaultBudget")) || 750;
   const dailyBudgetsParam = req.nextUrl.searchParams.get("dailyBudgets");
   let perDayBudgets: Record<string, number> = {};
   try {
     if (dailyBudgetsParam) perDayBudgets = JSON.parse(dailyBudgetsParam);
   } catch {}
+
+  /* ── Cache pruefen ───────────────────────────────── */
+  const noCache = req.nextUrl.searchParams.get("noCache") === "1";
+  const cacheKey = buildCacheKey({
+    days,
+    from,
+    to,
+    defaultBudget: req.nextUrl.searchParams.get("defaultBudget"),
+    dailyBudgets: dailyBudgetsParam,
+  });
+
+  if (!noCache) {
+    try {
+      const cached = await getCachedResponse(cacheKey);
+      if (cached) {
+        return NextResponse.json({ ...(cached as Record<string, unknown>), fromCache: true });
+      }
+    } catch {
+      // Cache-Fehler ignorieren, einfach frisch laden
+    }
+  }
 
   /* ── Daten parallel laden (Calendly sequentiell, um 429 zu vermeiden) */
   const [typeform, calendlyResult, metaAds, metaSpend] = await Promise.all([
@@ -248,7 +273,7 @@ export async function GET(req: NextRequest) {
     .sort((a, b) => b.responses - a.responses);
 
   /* ── Response ─────────────────────────────────────── */
-  return NextResponse.json({
+  const responseBody = {
     range,
     rangeDays,
     metaConnected: !!(
@@ -288,7 +313,16 @@ export async function GET(req: NextRequest) {
       metaAds: metaAds.error,
       metaSpend: metaSpend.error,
     },
-  });
+  };
+
+  /* ── In Cache speichern (async, blockiert Response nicht) ── */
+  const hasErrors = Object.values(responseBody.errors).some(Boolean);
+  if (!hasErrors) {
+    // Nur fehlerfreie Responses cachen
+    setCachedResponse(cacheKey, responseBody).catch(() => {});
+  }
+
+  return NextResponse.json(responseBody);
 }
 
 function round(n: number, decimals = 2): number {

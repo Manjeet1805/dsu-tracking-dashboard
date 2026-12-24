@@ -15,3 +15,74 @@ export async function verifyToken(token: string) {
   if (error || !data.user) return null;
   return data.user;
 }
+
+/* ── Dashboard Cache ──────────────────────────────────── */
+
+/**
+ * Build a unique cache key from request parameters.
+ * - "days:30" for preset ranges
+ * - "range:2026-12-01:2026-12-24" for custom ranges
+ * - Budget params are included so different budgets don't share cache
+ */
+export function buildCacheKey(params: {
+  days?: string | null;
+  from?: string | null;
+  to?: string | null;
+  defaultBudget?: string | null;
+  dailyBudgets?: string | null;
+}): string {
+  const range =
+    params.from && params.to
+      ? `range:${params.from}:${params.to}`
+      : `days:${params.days || "30"}`;
+  const budget = params.defaultBudget || "750";
+  const daily = params.dailyBudgets || "";
+  // Simple hash to keep key short when daily budgets are long
+  let hash = 0;
+  for (let i = 0; i < daily.length; i++) {
+    hash = ((hash << 5) - hash + daily.charCodeAt(i)) | 0;
+  }
+  return `${range}|b:${budget}${daily ? `|d:${hash}` : ""}`;
+}
+
+/**
+ * TTL in seconds for a cache key.
+ * - "today" (days:1) = 2 minutes (data changes throughout the day)
+ * - Everything else  = 5 minutes
+ */
+export function getCacheTtl(cacheKey: string): number {
+  if (cacheKey.startsWith("days:1|") || cacheKey === "days:1") return 120;
+  if (cacheKey.startsWith("days:-1|") || cacheKey === "days:-1") return 300;
+  return 300; // 5 minutes
+}
+
+/** Get cached dashboard response if still fresh, or null */
+export async function getCachedResponse(cacheKey: string): Promise<unknown | null> {
+  const sb = createServerClient();
+  const ttl = getCacheTtl(cacheKey);
+
+  const { data, error } = await sb
+    .from("dashboard_cache")
+    .select("response, cached_at")
+    .eq("cache_key", cacheKey)
+    .single();
+
+  if (error || !data) return null;
+
+  const cachedAt = new Date(data.cached_at).getTime();
+  const age = (Date.now() - cachedAt) / 1000;
+  if (age > ttl) return null; // stale
+
+  return data.response;
+}
+
+/** Store dashboard response in cache */
+export async function setCachedResponse(cacheKey: string, response: unknown): Promise<void> {
+  const sb = createServerClient();
+  await sb
+    .from("dashboard_cache")
+    .upsert(
+      { cache_key: cacheKey, response, cached_at: new Date().toISOString() },
+      { onConflict: "cache_key" }
+    );
+}
