@@ -103,6 +103,7 @@ export async function loadTypeform(
       page_size: "1000",
       since: `${since}T00:00:00Z`,
       until: `${until}T23:59:59Z`,
+      completed: "true",
     });
     const base = `${TYPEFORM_BASE}/forms/${formId}/responses?${params}`;
 
@@ -119,38 +120,49 @@ export async function loadTypeform(
         hasMore && last?.token ? `${base}&after=${last.token}` : null;
     }
 
-    const rows: TypeformRow[] = raw.map((response) => {
-      const answers: TypeformAnswer[] = response.answers ?? [];
-      const budgetAnswer = budgetField
-        ? answers.find(
-            (a) =>
-              a.field?.ref === budgetField.ref || a.field?.id === budgetField.id
-          ) ?? null
-        : null;
-      const emailAnswer = emailField
-        ? answers.find(
-            (a) =>
-              a.field?.ref === emailField.ref || a.field?.id === emailField.id
-          ) ?? null
-        : null;
-      const budget = answerText(budgetAnswer);
-      const h = response.hidden ?? {};
-      return {
-        id: response.response_id ?? response.token ?? "",
-        date: (response.submitted_at ?? response.landed_at ?? "").slice(0, 10),
-        email: answerText(emailAnswer) || "",
-        budget,
-        qualified: isQualified(budget),
-        utmCampaign: h.utm_campaign ?? "",
-        utmContent: h.utm_content ?? "",
-        utmTerm: h.utm_term ?? "",
-        campaignName: h.campaign_name ?? "",
-        adsetName: h.adset_name ?? "",
-        adName: h.ad_name ?? "",
-      };
+    // Deduplizieren (Pagination kann Duplikate liefern)
+    const seen = new Set<string>();
+    const unique = raw.filter((r) => {
+      const id = r.response_id ?? r.token ?? "";
+      if (!id || seen.has(id)) return false;
+      seen.add(id);
+      return true;
     });
 
-    // Typeform liefert trotz since/until alle Antworten — client-seitig filtern
+    const rows: TypeformRow[] = unique
+      .filter((response) => !!response.submitted_at) // Nur abgeschlossene
+      .map((response) => {
+        const answers: TypeformAnswer[] = response.answers ?? [];
+        const budgetAnswer = budgetField
+          ? answers.find(
+          (a) =>
+            a.field?.ref === budgetField.ref || a.field?.id === budgetField.id
+        ) ?? null
+          : null;
+        const emailAnswer = emailField
+          ? answers.find(
+          (a) =>
+            a.field?.ref === emailField.ref || a.field?.id === emailField.id
+        ) ?? null
+          : null;
+        const budget = answerText(budgetAnswer);
+        const h = response.hidden ?? {};
+        return {
+          id: response.response_id ?? response.token ?? "",
+          date: response.submitted_at!.slice(0, 10),
+          email: answerText(emailAnswer) || "",
+          budget,
+          qualified: isQualified(budget),
+          utmCampaign: h.utm_campaign ?? "",
+          utmContent: h.utm_content ?? "",
+          utmTerm: h.utm_term ?? "",
+          campaignName: h.campaign_name ?? "",
+          adsetName: h.adset_name ?? "",
+          adName: h.ad_name ?? "",
+        };
+      });
+
+    // Sicherheitsfilter: nur Responses im gewuenschten Zeitraum
     const inRange = rows.filter((r) => r.date >= since && r.date <= until);
     inRange.sort((a, b) => (a.date < b.date ? 1 : -1));
 
