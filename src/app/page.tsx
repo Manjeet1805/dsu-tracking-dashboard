@@ -621,7 +621,7 @@ export default function Dashboard() {
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<DashboardData | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
-  const [selectedDays, setSelectedDays] = useState("30");
+  const [selectedDays, setSelectedDays] = useState("1");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
   const [showCustom, setShowCustom] = useState(false);
